@@ -46,7 +46,7 @@
 </div>
 <script>
 function parseCourseList(key){try{const value=JSON.parse(window.dipvtcStore.getItem(key)||'[]');return Array.isArray(value)?value:[]}catch{return []}}
-function normalizeCourse(value,index){const item=typeof value==='string'?{name:value}:value||{};const levels=Array.isArray(item.levels)?item.levels:item.levels?String(item.levels).split(','):[];return {index,name:String(item.name||item.title||'Course').trim(),school:String(item.school||'DIPVTC').trim(),image:String(item.image||'/assets/images/dipvtc.png').trim(),levels:levels.map(level=>String(level).trim()).filter(Boolean),ready:String(item.ready||''),description:String(item.description||'').trim()}}
+function normalizeCourse(value,index){const item=typeof value==='string'?{name:value}:value||{};const levels=Array.isArray(item.levels)?item.levels:item.levels?String(item.levels).split(','):[];const school=String(item.school||'DIPVTC').trim();const inProgress=['cambridge','sa-caps','south africa caps','south africa caps | ncs','south africa'].includes(school.toLowerCase());return {index,name:String(item.name||item.title||'Course').trim(),school,image:String(item.image||'/assets/images/dipvtc.png').trim(),levels:levels.map(level=>String(level).trim()).filter(Boolean),ready:inProgress?'In Progress':String(item.ready||''),description:String(item.description||'').trim()}}
 const managed=parseCourseList('dipvtc_subjects_image_boxes');
 const legacy=parseCourseList('dipvtc_courses');
 const allCourses=(managed.length?managed:legacy).map(normalizeCourse);
