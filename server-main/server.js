@@ -112,7 +112,7 @@ const DEFAULT_STAFF_ROLE_DUTIES = {
     "Triage each enquiry and refer admissions, finance, academic, welfare, transport and facilities matters to the responsible office.",
     "Keep a visitor and appointment log, including the destination, staff contact, arrival and departure.",
     "Track referrals, responsible contacts, enquiry status and agreed follow-up dates until the matter is closed.",
-    "Send approved written enquiry replies through the school email desk using info@dipvtc.com when the sender is configured.",
+    "Send approved written enquiry replies through the school email desk using the school’s active configured sender.",
     "Escalate urgent safety, learner-welfare and serious complaint matters directly to the Principal or Main Admin.",
     "Use approved school information to guide families without making admissions, finance, academic or disciplinary decisions.",
     "Protect learner, family and staff information and record only what is needed to handle the enquiry.",

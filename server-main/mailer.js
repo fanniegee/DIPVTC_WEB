@@ -83,27 +83,27 @@ async function verify() {
 function frontDeskEmailStatus() {
   try {
     const config = configuration();
-    const expected = "info@dipvtc.com";
-    const senderAddress = String(process.env.FRONT_DESK_FROM_ADDRESS || config.fromAddress).trim();
-    return { senderAddress, expectedAddress: expected, ready: senderAddress.toLowerCase() === expected };
+    const senderAddress = String(process.env.FRONT_DESK_FROM_ADDRESS || config.fromAddress || "").trim();
+    const ready = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(senderAddress);
+    return { senderAddress, ready };
   } catch (error) {
-    return { senderAddress: "", expectedAddress: "info@dipvtc.com", ready: false, message: error.message };
+    return { senderAddress: "", ready: false, message: error.message };
   }
 }
 
 async function sendFrontDeskEmail({ to, subject, text }) {
   const { transporter, from, fromAddress } = createTransport(process.env.FRONT_DESK_FROM_ADDRESS || "");
-  if (fromAddress.toLowerCase() !== "info@dipvtc.com") {
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fromAddress)) {
     transporter.close();
-    throw Object.assign(new Error("The email service is not configured to send as info@dipvtc.com. Configure and verify this sender with the email provider before replying."), { status: 503, code: "FRONT_DESK_SENDER_NOT_CONFIGURED" });
+    throw Object.assign(new Error("The email service does not have a valid sender address configured."), { status: 503, code: "FRONT_DESK_SENDER_NOT_CONFIGURED" });
   }
   const safeSubject = String(subject || "School enquiry response").replace(/[\r\n]+/g, " ").trim().slice(0, 180);
   const safeText = String(text || "").trim().slice(0, 10000);
   const htmlBody = escapeHtml(safeText).replace(/\r?\n/g, "<br>");
   try {
     const info = await transporter.sendMail({
-      from, to, replyTo: "info@dipvtc.com", subject: safeSubject, text: safeText,
-      html: `<!doctype html><html><body style="margin:0;background:#f3f6fb;font-family:Arial,sans-serif;color:#172b49"><div style="max-width:620px;margin:28px auto;background:#fff;border:1px solid #e1e8f1;border-radius:16px;overflow:hidden"><header style="padding:22px 26px;background:#0a1931;color:#fff"><div style="font-size:12px;font-weight:bold;color:#ffbd82;letter-spacing:1px">DOUBLE IMPACT PRIVATE COLLEGE</div><h1 style="font-size:20px;margin:10px 0 0">${escapeHtml(safeSubject)}</h1></header><main style="padding:26px;line-height:1.65">${htmlBody}</main><footer style="padding:18px 26px;background:#f8fafc;color:#64748b;font-size:12px">Double Impact Private College · <a href="mailto:info@dipvtc.com">info@dipvtc.com</a></footer></div></body></html>`
+      from, to, replyTo: fromAddress, subject: safeSubject, text: safeText,
+      html: `<!doctype html><html><body style="margin:0;background:#f3f6fb;font-family:Arial,sans-serif;color:#172b49"><div style="max-width:620px;margin:28px auto;background:#fff;border:1px solid #e1e8f1;border-radius:16px;overflow:hidden"><header style="padding:22px 26px;background:#0a1931;color:#fff"><div style="font-size:12px;font-weight:bold;color:#ffbd82;letter-spacing:1px">DOUBLE IMPACT PRIVATE COLLEGE</div><h1 style="font-size:20px;margin:10px 0 0">${escapeHtml(safeSubject)}</h1></header><main style="padding:26px;line-height:1.65">${htmlBody}</main><footer style="padding:18px 26px;background:#f8fafc;color:#64748b;font-size:12px">Double Impact Private College · <a href="mailto:${escapeHtml(fromAddress)}">${escapeHtml(fromAddress)}</a></footer></div></body></html>`
     });
     return { messageId: info.messageId || null, fromAddress };
   } finally { transporter.close(); }
