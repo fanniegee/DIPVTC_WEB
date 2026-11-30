@@ -79,7 +79,26 @@ const STAFF_ROLE_LABELS = new Map([
   ["driver", { role: "driver", title: "Driver" }]
 ]);
 const DEFAULT_STAFF_ROLE_DUTIES = {
-  "Principal": ["Review school-wide student and course information", "Monitor assigned staff tasks", "Coordinate admissions and enrolment", "Review attendance and academic progress", "Escalate finance and website changes to the Owner"],
+  "Principal": [
+    "Academic supervision: review teaching, assessment results and learner progress; arrange support or interventions for learners who are struggling.",
+    "Teacher supervision and development: observe teaching, give constructive feedback, and support coaching, mentoring and professional development.",
+    "Learner discipline and welfare: promote a safe, respectful and fair environment; address bullying and misconduct through school procedures.",
+    "School records: ensure attendance, results, school forms and personnel records are accurate, current and securely handled.",
+    "Parent and community relations: listen to concerns, handle complaints professionally and build constructive partnerships with families and the community.",
+    "Policy implementation: communicate applicable school policies and directives, check that staff understand them and follow up consistently.",
+    "Facilities and safety: monitor classrooms, toilets, playgrounds and other facilities; ensure hazards are reported and addressed.",
+    "Classroom-management support: help teachers find practical, respectful ways to address classroom difficulties.",
+    "School performance: review learner achievement, attendance, teaching and programme effectiveness; set measurable improvement actions and follow up.",
+    "Financial and resource accountability: oversee transparent use of funds, supplies and equipment within approved school processes; delegate transactions to authorised staff.",
+    "Fair workload: distribute duties reasonably, clarify ownership and avoid repeatedly placing extra work on the same staff.",
+    "Teacher well-being: respect staff time, reduce unnecessary paperwork and meetings, and support a healthy working environment.",
+    "Conflict resolution: hear all parties, act objectively, protect confidentiality and use appropriate procedures without favouritism or retaliation.",
+    "School improvement planning: set goals, measurable targets, responsible people and timelines based on learner and school needs; review progress.",
+    "Leadership and integrity: model honesty, fairness, professionalism, transparency and accountability in decisions and conduct.",
+    "Data privacy: protect learner and staff information; share sensitive records only with authorised people and for proper school purposes.",
+    "Emergency preparedness: maintain suitable safety procedures, emergency plans, communication arrangements and learning-continuity measures.",
+    "Trust and collaboration: build a culture where staff can raise legitimate concerns, communicate openly and work together without humiliation."
+  ],
   "Teacher / Tutor / Lecturer": ["View pupils", "Mark attendance", "Upload assignments", "Enter marks", "View timetable", "Message parents"],
   "Admissions Officer": ["View and reply to enquiries", "Review applications", "Enrol students", "Create pupil profile", "View classes", "Generate offer letters"],
   "Finance / Fees Officer": ["View fees collected", "Record payments", "Create invoices", "View status", "Export report", "Send reminders"],
@@ -93,6 +112,11 @@ function staffRoleProfilesFromValue(value) {
   if (!stored || typeof stored !== "object" || Array.isArray(stored)) stored = {};
   const defaults = Object.fromEntries(Object.entries(DEFAULT_STAFF_ROLE_DUTIES).map(([name, duties]) => [name, { desc: "", duties }]));
   const profiles = { ...defaults, ...stored };
+  const principalKey = Object.keys(profiles).find(name => name.trim().toLowerCase() === "principal");
+  const principalProfile = principalKey ? profiles[principalKey] : {};
+  const principalDuties = [...DEFAULT_STAFF_ROLE_DUTIES.Principal, ...(Array.isArray(principalProfile?.duties) ? principalProfile.duties : [])];
+  profiles.Principal = { ...(principalProfile || {}), duties: [...new Map(principalDuties.map(duty => [String(duty).trim().toLowerCase(), String(duty).trim()]).filter(([key, duty]) => key && duty)).values()] };
+  if (principalKey && principalKey !== "Principal") delete profiles[principalKey];
   if (profiles.Teacher) {
     const canonical = "Teacher / Tutor / Lecturer", alias = profiles.Teacher, current = profiles[canonical] || alias;
     const duties = [...(Array.isArray(current.duties) ? current.duties : []), ...(Array.isArray(alias.duties) ? alias.duties : [])];
