@@ -9,6 +9,7 @@ const path = require("node:path");
 const fs = require("node:fs/promises");
 const { Pool } = require("pg");
 const mailer = require("./mailer");
+const frontDesk = require("./front-desk");
 const installAcademicYearRoutes = require("./academic-years");
 const markingCalculations = require(path.resolve(__dirname, "../assets/DIPvtC-MARK-ENGINE-v4.1.0-local-test-ready/shared/calculations.js"));
 
@@ -65,7 +66,7 @@ const STAFF_KEYS_BY_ROLE = {
   admissions: new Set(["dipvtc_courses", "dipvtc_students", "dipvtc_pupils", "dipvtc_tasks", "dipvtc_enquiries", "dipvtc_applications"]),
   finance: new Set(["dipvtc_students", "dipvtc_pupils", "dipvtc_tasks", "dipvtc_fees", "dipvtc_invoices", "dipvtc_payments", "di_students", "di_payments", "di_expenses", "di_fees", "di_school"]),
   content: new Set([...CONTENT_WRITE_KEYS]),
-  front_desk: new Set(["dipvtc_students", "dipvtc_pupils", "dipvtc_tasks", "dipvtc_enquiries", "dipvtc_applications", "dipvtc_online_timetable", "dipvtc_calendar"]),
+  front_desk: new Set(["dipvtc_tasks", "dipvtc_online_timetable", "dipvtc_calendar"]),
   staff: new Set(["dipvtc_tasks"])
 };
 const STAFF_ROLE_LABELS = new Map([
@@ -103,7 +104,18 @@ const DEFAULT_STAFF_ROLE_DUTIES = {
   "Admissions Officer": ["View and reply to enquiries", "Review applications", "Enrol students", "Create pupil profile", "View classes", "Generate offer letters"],
   "Finance / Fees Officer": ["View fees collected", "Record payments", "Create invoices", "View status", "Export report", "Send reminders"],
   "Content Manager": ["Edit site content", "Add news", "Update staff profiles", "Manage announcements", "View enquiries", "Upload gallery", "Enquiries - Reply to messages", "Applications - Accept / Waitlist / Decline", "Online Timetable", "Calendar & Terms", "Campus Timetable", "Change Log", "News Posts", "All Site Content"],
-  "Front Desk": ["View and reply to enquiries", "Log walk-in enquiries", "View pupils list", "View applications", "View timetable", "Answer messages"],
+  "Front Desk": [
+    "Welcome families, visitors and callers as the school’s first point of contact.",
+    "Record phone, walk-in, website, email and WhatsApp enquiries with a clear summary and source.",
+    "Triage each enquiry and refer admissions, finance, academic, welfare, transport and facilities matters to the responsible office.",
+    "Keep a visitor and appointment log, including the destination, staff contact, arrival and departure.",
+    "Track referrals, responsible contacts, enquiry status and agreed follow-up dates until the matter is closed.",
+    "Send approved written enquiry replies through the school email desk using info@dipvtc.com when the sender is configured.",
+    "Escalate urgent safety, learner-welfare and serious complaint matters directly to the Principal or Main Admin.",
+    "Use approved school information to guide families without making admissions, finance, academic or disciplinary decisions.",
+    "Protect learner, family and staff information and record only what is needed to handle the enquiry.",
+    "Review open and overdue follow-ups each day and refer unresolved items to the responsible office."
+  ],
   "Driver": ["Follow approved transport schedules"]
 };
 function staffRoleProfilesFromValue(value) {
@@ -117,6 +129,13 @@ function staffRoleProfilesFromValue(value) {
   const principalDuties = [...DEFAULT_STAFF_ROLE_DUTIES.Principal, ...(Array.isArray(principalProfile?.duties) ? principalProfile.duties : [])];
   profiles.Principal = { ...(principalProfile || {}), duties: [...new Map(principalDuties.map(duty => [String(duty).trim().toLowerCase(), String(duty).trim()]).filter(([key, duty]) => key && duty)).values()] };
   if (principalKey && principalKey !== "Principal") delete profiles[principalKey];
+  const frontDeskKey = Object.keys(profiles).find(name => name.trim().toLowerCase() === "front desk");
+  const frontDeskProfile = frontDeskKey ? profiles[frontDeskKey] : {};
+  const obsoleteFrontDeskDuties = new Set(["view and reply to enquiries","log walk-in enquiries","view pupils list","view applications","view timetable","answer messages"]);
+  const frontDeskCustomDuties = Array.isArray(frontDeskProfile?.duties) ? frontDeskProfile.duties.filter(duty => !obsoleteFrontDeskDuties.has(String(duty).trim().toLowerCase())) : [];
+  const frontDeskDuties = [...DEFAULT_STAFF_ROLE_DUTIES["Front Desk"], ...frontDeskCustomDuties];
+  profiles["Front Desk"] = { ...(frontDeskProfile || {}), desc: "First point of contact for school enquiries, visitor support and office referrals", duties: [...new Map(frontDeskDuties.map(duty => [String(duty).trim().toLowerCase(), String(duty).trim()]).filter(([key, duty]) => key && duty)).values()] };
+  if (frontDeskKey && frontDeskKey !== "Front Desk") delete profiles[frontDeskKey];
   if (profiles.Teacher) {
     const canonical = "Teacher / Tutor / Lecturer", alias = profiles.Teacher, current = profiles[canonical] || alias;
     const duties = [...(Array.isArray(current.duties) ? current.duties : []), ...(Array.isArray(alias.duties) ? alias.duties : [])];
@@ -292,7 +311,7 @@ app.use((req, res, next) => {
   const needsSession = req.path === "/owner.html" || req.path === "/admin.html" || req.path === "/project-assistant.html" || req.path === "/staff.html" || req.path === "/site-content.html" || req.path === "/fees.html" || req.path === "/fees.htm" || req.path === "/assets/fees.html" || req.path.startsWith("/exam-mark-entry") ||
     req.path === "/registrations.html" || req.path === "/registration-requests.html" || req.path === "/family-rules-records.html" || req.path === "/learning.html" || req.path === "/parent-portal.html" || req.path === "/student-portal.html" || req.path === "/payment-review.html" ||
     req.path.startsWith("/api/state") || req.path.startsWith("/api/fees/") || req.path === "/api/auth/password" || req.path.startsWith("/api/team/invites") || req.path.startsWith("/api/staff/") || req.path.startsWith("/api/owner/") ||
-    req.path.startsWith("/api/admissions/") || req.path.startsWith("/api/teacher/") || req.path.startsWith("/api/portal/") || req.path.startsWith("/api/admin/") || req.path.startsWith("/api/exam-mark-entry/");
+    req.path.startsWith("/api/front-desk/") || req.path === "/api/office-communications" || req.path.startsWith("/api/admissions/") || req.path.startsWith("/api/teacher/") || req.path.startsWith("/api/portal/") || req.path.startsWith("/api/admin/") || req.path.startsWith("/api/exam-mark-entry/");
   if (!needsSession) return next();
   authenticate(req, res, next);
 });
@@ -317,6 +336,7 @@ function requireRole(...roles) {
       : res.status(403).send("You do not have permission to view this page.");if(req.path.startsWith("/api/portal/")&&req.path!=="/api/portal/home"&&req.path!=="/api/portal/attendance-excuses"&&!req.path.startsWith("/api/portal/payments")&&!["/api/portal/family-rules/status","/api/portal/family-rules/sign"].includes(req.path)&&["parent","student"].includes(req.user.role)){const linked=await portalStudentIds(req.user),target=String(req.body?.studentId||req.query?.studentId||req.params?.id||linked[0]||"");if(target){const access=await assertPortalPaymentAccess(req.user,target);if(access?.error)return res.status(access.status).json({error:access.message,payment:access.payment});}}next();}catch(error){next(error)}
   };
 }
+frontDesk.installFrontDeskRoutes(app, { pool, requireRole, mailer });
 app.use("/exam-mark-entry", requireRole("teacher","principal","admin","owner"));
 function keysForRole(role, roleTitle = "") {
   if (role === "owner") return [...OWNER_KEYS];
@@ -1911,6 +1931,7 @@ async function start() {
     await pool.query("CREATE INDEX IF NOT EXISTS learner_attendance_term_idx ON learner_attendance(academic_year,academic_term,attendance_date)");
     await pool.query("CREATE INDEX IF NOT EXISTS exam_mark_attendance_term_idx ON exam_mark_attendance_audit(academic_year,academic_term,attendance_date)");
     await ensureAssistantCapacityTables();
+    await frontDesk.ensureFrontDeskTables(pool);
     await seedInitialAccounts();
     server = app.listen(port, host, () => {
       console.log(`DIPVTC server listening at http://${host}:${port}`);
