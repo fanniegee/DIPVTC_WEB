@@ -389,6 +389,6 @@ function simulateOverdueSMS(){let invs=loadInvoices().filter(i=>i.status==='Unpa
 
 renderRoles();renderStudents();renderCourses();loadOwnerTeachingData();loadServerLearners();setTimeout(()=>{renderOwnerCourses();renderProgramsSchoolsEditor();loadSaPhases();renderContactsOwner();renderFees();renderInvoices();renderPayments();loadRate();loadOwnerSchoolRulePrices();},500);const dipvtcUsdZarUiRefresh=setInterval(loadRate,4*60*60*1000);
 </script><script>async function testEmailDelivery(){try{const r=await fetch('/api/admin/email/test',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const d=await r.json();if(!r.ok)throw new Error(d.error||'Email test failed.');alert(d.message)}catch(e){alert(e.message)}}</script>
-</body></html>
+<script src="/staff-management.js"></script></body></html>
 
 

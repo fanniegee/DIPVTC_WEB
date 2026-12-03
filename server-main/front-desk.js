@@ -1,4 +1,4 @@
-const CATEGORIES = ["General", "Admissions", "Finance / Fees", "Academic", "Learner Welfare", "Transport", "Timetable", "Facilities / Safety", "Other"];
+const CATEGORIES = ["General", "Staff update", "Admissions", "Finance / Fees", "Academic", "Learner Welfare", "Transport", "Timetable", "Facilities / Safety", "Other"];
 const DESTINATIONS = ["Admissions Office", "Finance Office", "Principal", "Academic Office / Teacher", "Transport Office", "Facilities / Safety", "Website / Content Office", "General Office"];
 const PRIORITIES = ["Low", "Normal", "High", "Urgent"];
 const CASE_STATUSES = ["New", "Routed", "Waiting for family", "Waiting for office", "Resolved", "Closed"];
@@ -31,6 +31,8 @@ async function ensureFrontDeskTables(pool) {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+    ALTER TABLE front_desk_cases DROP CONSTRAINT IF EXISTS front_desk_cases_source_check;
+    ALTER TABLE front_desk_cases ADD CONSTRAINT front_desk_cases_source_check CHECK (source IN ('website','walk-in','phone','email','whatsapp','staff'));
     CREATE INDEX IF NOT EXISTS front_desk_cases_status_idx ON front_desk_cases(status, priority, created_at DESC);
     CREATE INDEX IF NOT EXISTS front_desk_cases_followup_idx ON front_desk_cases(follow_up_at) WHERE follow_up_at IS NOT NULL;
     CREATE TABLE IF NOT EXISTS front_desk_visits (
@@ -115,6 +117,15 @@ function installFrontDeskRoutes(app, { pool, requireRole, mailer }) {
       const frontdesk=["front_desk","owner","admin"].includes(String(req.user.role||"").toLowerCase())||(await officeDestinations(req.user)).includes("Front Desk");const fromOffice=["owner","admin"].includes(String(req.user.role||"").toLowerCase())?"Main Admin":frontdesk?"Front Desk":clean(req.user.role_title||req.user.role,100);const toOffice=frontdesk?record.destination:"Front Desk";
       await pool.query("INSERT INTO front_desk_case_updates(case_id,from_user,from_office,to_office,message) VALUES($1,$2,$3,$4,$5)",[id,req.user.id,fromOffice,toOffice,message]);const nextStatus=frontdesk?"Routed":"Waiting for family";await pool.query("UPDATE front_desk_cases SET status=$2,updated_by=$3,updated_at=NOW() WHERE id=$1",[id,nextStatus,req.user.id]);await pool.query("INSERT INTO app_audit_log(user_id,action,target_key) VALUES($1,'front-desk-office-update',$2)",[req.user.id,`${id} · ${fromOffice} → ${toOffice}`]);setHeader(res);res.status(201).json({ok:true,status:nextStatus});
     }catch(error){next(error)}
+  });
+
+  app.post("/api/staff/front-desk-message",requireRole("principal","teacher","admissions","finance","content","front_desk","driver","staff"),async(req,res,next)=>{
+    const topic=clean(req.body?.topic,180),details=clean(req.body?.details,5000),category=clean(req.body?.category,60)||"General";
+    if(topic.length<3||details.length<2)return res.status(400).json({error:"Add a short subject and the information Front Desk needs to follow up."});
+    try{const result=await pool.query(`INSERT INTO front_desk_cases(source,full_name,email,topic,details,category,destination,priority,status,assigned_to,created_by,updated_by)
+      VALUES('staff',$1,$2,$3,$4,$5,'Front Desk',$6,'New',$7,$7,$7) RETURNING id`,[clean(req.user.display_name||"Staff member",180),clean(req.user.email,254),topic,details,[...CATEGORIES,"Staff update"].includes(category)?category:"General",["Low","Normal","High","Urgent"].includes(req.body?.priority)?req.body.priority:"Normal",req.user.id]);
+      await pool.query("INSERT INTO app_audit_log(user_id,action,target_key) VALUES($1,'staff-front-desk-update',$2)",[req.user.id,result.rows[0].id]);setHeader(res);res.status(201).json({ok:true,id:result.rows[0].id,message:"Your update has been sent to Front Desk for routing and follow-up."});
+    }catch(error){next(error);}
   });
 
   app.get("/api/front-desk/dashboard", deskAccess, async (req, res, next) => {

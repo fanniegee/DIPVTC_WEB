@@ -15,7 +15,7 @@
   const option=(select,value,label)=>{const item=document.createElement("option");item.value=value;item.textContent=label;select.append(item)};
   const localDateTime=value=>{if(!value)return"";const d=new Date(value);if(Number.isNaN(d.getTime()))return"";const pad=n=>String(n).padStart(2,"0");return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`};
   const dateLabel=value=>value?new Date(value).toLocaleString("en-ZA",{dateStyle:"medium",timeStyle:"short",timeZone:"Africa/Johannesburg"}):"Not set";
-  const sourceLabel=value=>({website:"Website", "walk-in":"Walk-in",phone:"Phone",email:"Email",whatsapp:"WhatsApp"}[value]||value||"Enquiry");
+  const sourceLabel=value=>({website:"Website", "walk-in":"Walk-in",phone:"Phone",email:"Email",whatsapp:"WhatsApp",staff:"Staff office update"}[value]||value||"Enquiry");
   const destinationEmailInfo="Email replies are unavailable until a valid outgoing school sender is configured.";
   async function request(url,options={}){const response=await fetch(url,{credentials:"same-origin",cache:"no-store",...options,headers:{...(options.body?{"Content-Type":"application/json"}:{}),...(options.headers||{})}});let data={};try{data=await response.json()}catch{}if(!response.ok)throw Error(data.error||`The request failed (HTTP ${response.status}).`);return data;}
   function populateForm(form,name,values,selected){const select=form.elements[name];select.replaceChildren();for(const item of values)option(select,item,item);if(selected&&values.includes(selected))select.value=selected;}
