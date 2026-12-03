@@ -100,7 +100,7 @@ document.getElementById("topTitle").textContent=`${role.toUpperCase()} WORKSPACE
 const menu=[{id:"overview",label:"Overview"},{id:"tasks",label:"My tasks"}];
 if(hasRole("principal"))menu.push({id:"academic",label:"School results"});
 if(hasRole("teacher")&&!hasRole("principal"))menu.push({id:"academic",label:"Class Results"});
-if(hasRole("teacher")||hasRole("principal"))menu.push({id:"teacher-studio",label:"Teacher Studio",href:"/learning.html#teacher-studio"});if(hasRole("teacher"))menu.push({id:"exam-mark-entry",label:"Exam Mark-Entry",href:"/exam-mark-entry/"});
+if(hasRole("teacher")||hasRole("principal"))menu.push({id:"teacher-studio",label:"Teacher Studio",href:"/learning.html#teacher-studio"});if(hasRole("teacher")||hasRole("principal"))menu.push({id:"exam-mark-entry",label:"Exam Mark-Entry",href:"/exam-mark-entry/"});
 if(hasRole("front_desk"))menu.push({id:"frontdesk",label:"Enquiry Desk"});if(hasRole("admissions"))menu.push({id:"admissions",label:"Admissions"});if(hasRole("admissions")||hasRole("finance")||hasRole("principal")||hasRole("teacher")||hasRole("driver")||hasRole("content"))menu.push({id:"office-updates",label:"Office Updates"});
 if(hasRole("finance"))menu.push({id:"finance",label:"Fees and payments"});
 if(hasRole("content"))menu.push({id:"site-content",label:"All Site Content",href:"/site-content.html"});
