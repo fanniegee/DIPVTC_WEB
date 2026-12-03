@@ -40,7 +40,7 @@ const OWNER_KEYS = new Set([
   "dipvtc_site_instagram", "dipvtc_site_tiktok", "dipvtc_site_youtube", "dipvtc_site_x", "dipvtc_site_linkedin",
   "dipvtc_site_telegram", "dipvtc_site_threads", "dipvtc_site_pinterest",
   "dipvtc_site_footer", "dipvtc_site_hero", "dipvtc_site_herosub", "dipvtc_site_motto", "dipvtc_site_share_image", "dipvtc_site_favicon_url",
-  "dipvtc_site_whatsapp", "dipvtc_site_phones", "dipvtc_students", "dipvtc_subjects_image_boxes",
+  "dipvtc_site_whatsapp", "dipvtc_site_phones", "dipvtc_students", "dipvtc_subjects_image_boxes", "dipvtc_marking_engine_v1",
   "dipvtc_tasks", "dipvtc_team", "dipvtc_welcome_text", "dipvtc_welcome_title"
 ]);
 const ADMIN_KEYS = new Set(["dipvtc_courses", "dipvtc_students", "dipvtc_enquiries", "dipvtc_applications", "dipvtc_fees", "dipvtc_school_price_rules", "dipvtc_admission_sec_text", "dipvtc_admission_sec_title", "dipvtc_admission_text", "dipvtc_news_text", "dipvtc_news_title", "dipvtc_programs_schools", "dipvtc_programs_title", "dipvtc_site_about", "dipvtc_site_aboutTitle", "dipvtc_site_address", "dipvtc_site_coursesTitle", "dipvtc_site_email", "dipvtc_site_facebook", "dipvtc_site_share_image", "dipvtc_site_favicon_url", "dipvtc_site_footer", "dipvtc_site_hero", "dipvtc_site_herosub", "dipvtc_site_instagram", "dipvtc_site_linkedin", "dipvtc_site_motto", "dipvtc_site_pinterest", "dipvtc_site_phones", "dipvtc_site_telegram", "dipvtc_site_threads", "dipvtc_site_tiktok", "dipvtc_site_whatsapp", "dipvtc_site_x", "dipvtc_site_youtube", "dipvtc_welcome_text", "dipvtc_welcome_title"]);
