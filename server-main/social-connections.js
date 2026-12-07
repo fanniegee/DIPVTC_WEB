@@ -67,9 +67,9 @@ async function identifyAccount(provider, accessToken) {
     return {name:pages.map(page=>page.name).filter(Boolean).join(", ")||clean(user.name,180)||"Meta account",id:user.id||"",detail:{facebookPages:pages.map(({id,name})=>({id,name})),instagramAccounts:pages.filter(page=>page.instagramId).map(page=>({id:page.instagramId,username:page.instagramUsername,pageName:page.name}))},secretDetail:{facebookPages:pages}};
   }
   if(provider==="tiktok") {
-    const data=await getJson("https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name,username",accessToken);
+    const data=await getJson("https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name",accessToken);
     const user=data.data?.user||{};
-    return {name:clean(user.display_name||user.username,180)||"TikTok account",id:String(user.open_id||""),detail:{username:clean(user.username,100)},secretDetail:{}};
+    return {name:clean(user.display_name,180)||"TikTok account",id:String(user.open_id||""),detail:{},secretDetail:{}};
   }
   if(provider==="youtube") {
     const data=await getJson("https://www.googleapis.com/youtube/v3/channels?part=snippet,id&mine=true",accessToken);
