@@ -53,7 +53,8 @@ async function postForm(url, fields) {
 
 async function getJson(url, accessToken, headers={}) {
   const response=await fetch(url,{headers:{Authorization:`Bearer ${accessToken}`,...headers}}),data=await response.json().catch(()=>({}));
-  if(!response.ok||data.error||data.error_description)throw new Error("The platform account authorized, but its account details could not be read. Check the approved account permissions.");
+  const error=data.error,successfulTikTokEnvelope=error&&typeof error==="object"&&String(error.code||"").toLowerCase()==="ok";
+  if(!response.ok||(error&&!successfulTikTokEnvelope)||data.error_description)throw new Error("The platform account authorized, but its account details could not be read. Check the approved account permissions.");
   return data;
 }
 
