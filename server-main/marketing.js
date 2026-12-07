@@ -1,0 +1,145 @@
+const CHANNELS = [
+  ["Facebook", "dipvtc_site_facebook", "https://www.facebook.com/"],
+  ["WhatsApp", "dipvtc_site_whatsapp", "https://www.whatsapp.com/"],
+  ["Instagram", "dipvtc_site_instagram", "https://www.instagram.com/"],
+  ["TikTok", "dipvtc_site_tiktok", "https://www.tiktok.com/"],
+  ["YouTube", "dipvtc_site_youtube", "https://www.youtube.com/"],
+  ["X", "dipvtc_site_x", "https://x.com/"],
+  ["LinkedIn", "dipvtc_site_linkedin", "https://www.linkedin.com/"],
+  ["Telegram", "dipvtc_site_telegram", "https://telegram.org/"],
+  ["Threads", "dipvtc_site_threads", "https://www.threads.net/"],
+  ["Pinterest", "dipvtc_site_pinterest", "https://www.pinterest.com/"]
+];
+const STATUS = ["draft", "awaiting_review", "changes_requested", "approved", "published"];
+const clean = (value, max) => String(value ?? "").trim().slice(0, max);
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function httpsUrl(value, {optional = false, relative = false} = {}) {
+  const text = clean(value, 2000);
+  if (!text && optional) return "";
+  if (relative && /^\/assets\/[\w./ -]+$/i.test(text)) return text;
+  try { const url = new URL(text); return url.protocol === "https:" ? url.href : null; }
+  catch { return null; }
+}
+
+function decode(value) {
+  let result = value;
+  for (let i = 0; typeof result === "string" && i < 2; i++) {
+    try { result = JSON.parse(result); } catch { break; }
+  }
+  return result;
+}
+
+async function ensureMarketingTables(pool) {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS front_desk_marketing_campaigns (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      title VARCHAR(180) NOT NULL,
+      objective VARCHAR(60) NOT NULL,
+      audience VARCHAR(180) NOT NULL,
+      channel VARCHAR(32) NOT NULL,
+      headline VARCHAR(180) NOT NULL DEFAULT '',
+      caption TEXT NOT NULL,
+      call_to_action VARCHAR(240) NOT NULL DEFAULT '',
+      media_url TEXT NOT NULL DEFAULT '',
+      scheduled_at TIMESTAMPTZ,
+      status VARCHAR(24) NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','awaiting_review','changes_requested','approved','published')),
+      submitted_by UUID REFERENCES app_users(id) ON DELETE SET NULL,
+      reviewed_by UUID REFERENCES app_users(id) ON DELETE SET NULL,
+      reviewed_at TIMESTAMPTZ,
+      review_note TEXT NOT NULL DEFAULT '',
+      published_url TEXT NOT NULL DEFAULT '',
+      published_at TIMESTAMPTZ,
+      lead_count INTEGER NOT NULL DEFAULT 0 CHECK (lead_count >= 0),
+      result_note TEXT NOT NULL DEFAULT '',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS front_desk_campaign_status_idx ON front_desk_marketing_campaigns(status, scheduled_at, updated_at DESC);
+  `);
+}
+
+function installMarketingRoutes(app, {pool, requireRole}) {
+  const desk = requireRole("front_desk", "owner", "admin");
+  const review = requireRole("principal", "owner", "admin");
+  const view = requireRole("front_desk", "principal", "owner", "admin");
+
+  async function campaign(id) {
+    if (!uuid.test(id)) return null;
+    const result = await pool.query(`SELECT c.*,u.display_name AS author_name,r.display_name AS reviewer_name
+      FROM front_desk_marketing_campaigns c LEFT JOIN app_users u ON u.id=c.submitted_by
+      LEFT JOIN app_users r ON r.id=c.reviewed_by WHERE c.id=$1`, [id]);
+    return result.rows[0] || null;
+  }
+
+  app.get("/api/front-desk/marketing", view, async (req, res, next) => {
+    try {
+      const keys = [...CHANNELS.map(([, key]) => key), "dipvtc_staff_role_assignments"];
+      const [saved, campaigns] = await Promise.all([
+        pool.query("SELECT state_key,value FROM site_state WHERE state_key=ANY($1::text[])", [keys]),
+        pool.query(`SELECT c.*,u.display_name AS author_name,r.display_name AS reviewer_name
+          FROM front_desk_marketing_campaigns c LEFT JOIN app_users u ON u.id=c.submitted_by
+          LEFT JOIN app_users r ON r.id=c.reviewed_by
+          ORDER BY CASE c.status WHEN 'awaiting_review' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END,
+          c.scheduled_at NULLS LAST,c.updated_at DESC LIMIT 200`)
+      ]);
+      const values = new Map(saved.rows.map(row => [row.state_key, decode(row.value)]));
+      const assignments = values.get("dipvtc_staff_role_assignments") || {};
+      const assignedNames = Array.isArray(assignments[String(req.user.email || "").toLowerCase()]) ? assignments[String(req.user.email || "").toLowerCase()].map(name => String(name).toLowerCase()) : [];
+      const channels = CHANNELS.map(([name, key, home]) => {
+        const raw = values.get(key);
+        const candidate = Array.isArray(raw) ? raw[0] : raw && typeof raw === "object" ? raw.url || raw.link || "" : raw;
+        const profileUrl = httpsUrl(candidate, {optional:true}) || "";
+        return {name, profileUrl, homeUrl:home, configured:!!profileUrl};
+      });
+      const ownRole = String(req.user.role || "").toLowerCase();
+      const roleTitle = String(req.user.role_title || "").toLowerCase();
+      const canReview = ["principal", "admin", "owner"].includes(ownRole) || roleTitle.includes("principal") || assignedNames.some(name => name === "principal");
+      res.setHeader("Cache-Control", "no-store");
+      res.json({channels, campaigns:campaigns.rows, canReview, canCreate:["front_desk","admin","owner"].includes(ownRole) || roleTitle.includes("front desk") || assignedNames.includes("front desk"), canPublish:ownRole === "front_desk" || roleTitle.includes("front desk") || assignedNames.includes("front desk")});
+    } catch (error) { next(error); }
+  });
+
+  app.post("/api/front-desk/marketing/campaigns", desk, async (req, res, next) => {
+    const title=clean(req.body?.title,180),objective=clean(req.body?.objective,60),audience=clean(req.body?.audience,180),channel=clean(req.body?.channel,32),headline=clean(req.body?.headline,180),caption=clean(req.body?.caption,5000),cta=clean(req.body?.callToAction,240),media=httpsUrl(req.body?.mediaUrl,{optional:true,relative:true}),scheduled=clean(req.body?.scheduledAt,40),status=String(req.body?.submitForReview) === "true" ? "awaiting_review" : "draft";
+    if(title.length<3||!objective||!audience||!CHANNELS.some(item=>item[0]===channel)||caption.length<5||media===null||(scheduled&&Number.isNaN(Date.parse(scheduled))))return res.status(400).json({error:"Complete the campaign title, goal, audience, channel and message. Use an HTTPS media link or a school asset under /assets/."});
+    try {
+      const result=await pool.query(`INSERT INTO front_desk_marketing_campaigns(title,objective,audience,channel,headline,caption,call_to_action,media_url,scheduled_at,status,submitted_by)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,[title,objective,audience,channel,headline,caption,cta,media,scheduled||null,status,req.user.id]);
+      await pool.query("INSERT INTO app_audit_log(user_id,action,target_key) VALUES($1,'marketing-campaign-created',$2)",[req.user.id,`${result.rows[0].id} · ${title}`.slice(0,160)]);
+      res.status(201).json({ok:true,id:result.rows[0].id,status});
+    } catch(error) { next(error); }
+  });
+
+  app.patch("/api/front-desk/marketing/campaigns/:id", desk, async (req,res,next) => {
+    try{
+      const row=await campaign(String(req.params.id||""));
+      if(!row)return res.status(404).json({error:"Campaign not found."});
+      if(!["draft","changes_requested"].includes(row.status))return res.status(409).json({error:"Only a draft or returned campaign can be edited."});
+      const title=clean(req.body?.title,180),objective=clean(req.body?.objective,60),audience=clean(req.body?.audience,180),channel=clean(req.body?.channel,32),headline=clean(req.body?.headline,180),caption=clean(req.body?.caption,5000),cta=clean(req.body?.callToAction,240),media=httpsUrl(req.body?.mediaUrl,{optional:true,relative:true}),scheduled=clean(req.body?.scheduledAt,40),status=String(req.body?.submitForReview)==="true"?"awaiting_review":"draft";
+      if(title.length<3||!objective||!audience||!CHANNELS.some(item=>item[0]===channel)||caption.length<5||media===null||(scheduled&&Number.isNaN(Date.parse(scheduled))))return res.status(400).json({error:"Complete the campaign title, goal, audience, channel and message. Use an HTTPS media link or a school asset under /assets/."});
+      await pool.query(`UPDATE front_desk_marketing_campaigns SET title=$2,objective=$3,audience=$4,channel=$5,headline=$6,caption=$7,call_to_action=$8,media_url=$9,scheduled_at=$10,status=$11,
+        reviewed_by=CASE WHEN $11='awaiting_review' THEN NULL ELSE reviewed_by END,reviewed_at=CASE WHEN $11='awaiting_review' THEN NULL ELSE reviewed_at END,review_note=CASE WHEN $11='awaiting_review' THEN '' ELSE review_note END,updated_at=NOW() WHERE id=$1`,[row.id,title,objective,audience,channel,headline,caption,cta,media,scheduled||null,status]);await pool.query("INSERT INTO app_audit_log(user_id,action,target_key) VALUES($1,'marketing-campaign-updated',$2)",[req.user.id,`${row.id} · ${status}`]);res.json({ok:true,status});
+    }catch(error){next(error);}
+  });
+
+  app.post("/api/front-desk/marketing/campaigns/:id/review", review, async(req,res,next)=>{
+    const id=String(req.params.id||""),status=clean(req.body?.status,24),note=clean(req.body?.note,2000);
+    if(!uuid.test(id)||!['approved','changes_requested'].includes(status)||(status==='changes_requested'&&note.length<3))return res.status(400).json({error:"Choose approval or request changes; include a short reason when returning a campaign."});
+    try{const result=await pool.query(`UPDATE front_desk_marketing_campaigns SET status=$2,reviewed_by=$3,reviewed_at=NOW(),review_note=$4,updated_at=NOW() WHERE id=$1 AND status='awaiting_review' RETURNING id,title`,[id,status,req.user.id,note]);if(!result.rowCount)return res.status(409).json({error:"This campaign is no longer awaiting review. Refresh the list."});await pool.query("INSERT INTO app_audit_log(user_id,action,target_key) VALUES($1,'marketing-campaign-reviewed',$2)",[req.user.id,`${id} · ${status}`]);res.json({ok:true,status});}catch(error){next(error);}
+  });
+
+  app.post("/api/front-desk/marketing/campaigns/:id/publish", desk, async(req,res,next)=>{
+    const id=String(req.params.id||""),url=httpsUrl(req.body?.publishedUrl),publishedAt=clean(req.body?.publishedAt,40);
+    if(!uuid.test(id)||!url||(publishedAt&&Number.isNaN(Date.parse(publishedAt))))return res.status(400).json({error:"Enter the public HTTPS link to the post and its publishing date."});
+    try{const result=await pool.query(`UPDATE front_desk_marketing_campaigns SET status='published',published_url=$2,published_at=$3,updated_at=NOW() WHERE id=$1 AND status='approved' RETURNING title`,[id,url,publishedAt||new Date().toISOString()]);if(!result.rowCount)return res.status(409).json({error:"Only an approved campaign can be marked as published. Refresh the list."});await pool.query("INSERT INTO app_audit_log(user_id,action,target_key) VALUES($1,'marketing-campaign-published',$2)",[req.user.id,`${id} · ${url}`.slice(0,180)]);res.json({ok:true});}catch(error){next(error);}
+  });
+
+  app.patch("/api/front-desk/marketing/campaigns/:id/results", desk, async(req,res,next)=>{
+    const id=String(req.params.id||""),count=Number(req.body?.leadCount),note=clean(req.body?.resultNote,2000);
+    if(!uuid.test(id)||!Number.isInteger(count)||count<0||count>1000000)return res.status(400).json({error:"Enter a whole number of enquiries or leads attributed to this campaign."});
+    try{const result=await pool.query("UPDATE front_desk_marketing_campaigns SET lead_count=$2,result_note=$3,updated_at=NOW() WHERE id=$1 AND status='published' RETURNING id",[id,count,note]);if(!result.rowCount)return res.status(409).json({error:"Record results after the campaign is published."});await pool.query("INSERT INTO app_audit_log(user_id,action,target_key) VALUES($1,'marketing-campaign-results-updated',$2)",[req.user.id,`${id} · ${count} leads`]);res.json({ok:true});}catch(error){next(error);}
+  });
+}
+
+module.exports = {ensureMarketingTables, installMarketingRoutes};

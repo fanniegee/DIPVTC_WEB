@@ -10,6 +10,7 @@ const fs = require("node:fs/promises");
 const { Pool } = require("pg");
 const mailer = require("./mailer");
 const frontDesk = require("./front-desk");
+const marketing = require("./marketing");
 const staffProfile = require("./staff-profile");
 const installAcademicYearRoutes = require("./academic-years");
 const markingCalculations = require(path.resolve(__dirname, "../assets/DIPvtC-MARK-ENGINE-v4.1.0-local-test-ready/shared/calculations.js"));
@@ -344,6 +345,7 @@ function requireRole(...roles) {
   };
 }
 frontDesk.installFrontDeskRoutes(app, { pool, requireRole, mailer });
+marketing.installMarketingRoutes(app, { pool, requireRole });
 app.use("/exam-mark-entry", requireRole("teacher","principal","admin","owner"));
 function keysForRole(role, roleTitle = "") {
   if (role === "owner") return [...OWNER_KEYS];
@@ -1967,6 +1969,7 @@ async function start() {
     await pool.query("CREATE INDEX IF NOT EXISTS exam_mark_attendance_term_idx ON exam_mark_attendance_audit(academic_year,academic_term,attendance_date)");
     await ensureAssistantCapacityTables();
     await frontDesk.ensureFrontDeskTables(pool);
+    await marketing.ensureMarketingTables(pool);
     await staffProfile.ensureStaffProfileTables(pool);
     await seedInitialAccounts();
     server = app.listen(port, host, () => {
