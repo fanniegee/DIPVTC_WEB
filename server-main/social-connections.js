@@ -194,11 +194,37 @@ function installSocialConnectionRoutes(app,{pool,requireRole,publicUrl}) {
   });
 }
 
+async function refreshSocialAuthorization(provider,refreshToken){
+  const key=provider==="tiktok"?"SOCIAL_TIKTOK_CLIENT_KEY":"SOCIAL_GOOGLE_CLIENT_ID",secret=provider==="tiktok"?"SOCIAL_TIKTOK_CLIENT_SECRET":"SOCIAL_GOOGLE_CLIENT_SECRET";
+  if(!process.env[key]||!process.env[secret])throw Object.assign(new Error(`Reconnect the ${provider} account in Owner; its saved authorization has expired.`),{status:409});
+  const fields=provider==="tiktok"?{client_key:process.env[key],client_secret:process.env[secret],grant_type:"refresh_token",refresh_token:refreshToken}:{client_id:process.env[key],client_secret:process.env[secret],grant_type:"refresh_token",refresh_token:refreshToken};
+  const response=await fetch(provider==="tiktok"?"https://open.tiktokapis.com/v2/oauth/token/":"https://oauth2.googleapis.com/token",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded","Cache-Control":"no-cache"},body:new URLSearchParams(fields),signal:AbortSignal.timeout(20000)});
+  const body=await response.json().catch(()=>({})),tokens=provider==="tiktok"?(body.data||body):body,error=body.error;
+  if(!response.ok||(error&&!(typeof error==="object"&&String(error.code||"").toLowerCase()==="ok"))||body.error_description||!tokens.access_token)throw Object.assign(new Error(`The saved ${provider} login expired. Reconnect it from Owner → School Account Connections.`),{status:409});
+  return {accessToken:String(tokens.access_token),refreshToken:String(tokens.refresh_token||refreshToken),expiresIn:Number(tokens.expires_in)||7200};
+}
 async function readStoredSocialConnection(pool,provider){
-  const result=await pool.query("SELECT provider,account_id,account_name,account_info,token_ciphertext,refresh_ciphertext FROM front_desk_social_connections WHERE provider=$1",[provider]);
-  if(!result.rowCount)throw Object.assign(new Error(`Connect the school ${provider} account in Owner → School Account Connections first.`),{status:409});
-  const row=result.rows[0];let auth;
-  try{auth=JSON.parse(decrypt(row.token_ciphertext));}catch{throw Object.assign(new Error("The saved social authorization could not be read. Reconnect the account in Owner."),{status:409});}
-  return {row,auth};
+  const client=await pool.connect();
+  try{
+    await client.query("BEGIN");
+    const result=await client.query("SELECT provider,account_id,account_name,account_info,token_ciphertext,refresh_ciphertext,expires_at FROM front_desk_social_connections WHERE provider=$1 FOR UPDATE",[provider]);
+    if(!result.rowCount)throw Object.assign(new Error(`Connect the school ${provider} account in Owner → School Account Connections first.`),{status:409});
+    const row=result.rows[0];let auth;
+    try{auth=JSON.parse(decrypt(row.token_ciphertext));}catch{throw Object.assign(new Error("The saved social authorization could not be read. Reconnect the account in Owner."),{status:409});}
+    const expiry=row.expires_at?new Date(row.expires_at).getTime():0,now=Date.now(),refreshable=provider==="tiktok"||provider==="youtube";
+    if(refreshable&&expiry&&expiry<=now+10*60*1000){
+      let refreshToken=String(auth.refreshToken||"");
+      if(!refreshToken&&row.refresh_ciphertext){try{refreshToken=decrypt(row.refresh_ciphertext);}catch{}}
+      if(refreshToken){
+        try{
+          const fresh=await refreshSocialAuthorization(provider,refreshToken);auth={...auth,accessToken:fresh.accessToken,refreshToken:fresh.refreshToken};
+          const nextExpiry=new Date(now+fresh.expiresIn*1000);
+          await client.query("UPDATE front_desk_social_connections SET token_ciphertext=$2,refresh_ciphertext=$3,expires_at=$4,updated_at=NOW() WHERE provider=$1",[provider,encrypt(JSON.stringify(auth)),fresh.refreshToken?encrypt(fresh.refreshToken):row.refresh_ciphertext,nextExpiry]);
+          row.expires_at=nextExpiry;
+        }catch(error){if(expiry<=now)throw error;}
+      }else if(expiry<=now)throw Object.assign(new Error(`The saved ${provider} login expired. Reconnect it from Owner → School Account Connections.`),{status:409});
+    }
+    await client.query("COMMIT");return {row,auth};
+  }catch(error){await client.query("ROLLBACK").catch(()=>{});throw error;}finally{client.release();}
 }
 module.exports={ensureSocialConnectionTables,installSocialConnectionRoutes,readStoredSocialConnection};

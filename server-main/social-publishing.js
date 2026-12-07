@@ -1,3 +1,4 @@
+const crypto=require("node:crypto");
 const {readStoredSocialConnection}=require("./social-connections");
 const clean=(value,max=500)=>String(value??"").trim().slice(0,max);
 const graphVersion=()=>String(process.env.SOCIAL_META_GRAPH_VERSION||"v27.0").replace(/[^v0-9.]/g,"");
@@ -49,38 +50,79 @@ async function publishInstagramContainer(instagramId,creationId,token){
   let url="";try{const item=await metaGet(id,token,{fields:"permalink"});url=clean(item.permalink,2000);}catch{}
   return {status:"published",postId:id,url};
 }
-async function creatorInfo(token){return jsonRequest("https://open.tiktokapis.com/v2/post/publish/creator_info/query/",{token});}
+async function creatorInfo(token){return jsonRequest("https://open.tiktokapis.com/v2/post/publish/creator_info/query/",{method:"POST",token,body:{}});}
+async function getTikTokCreatorInfo(pool){
+  const {auth}=await readStoredSocialConnection(pool,"tiktok"),token=String(auth.accessToken||"");
+  if(!token)throw Object.assign(new Error("Reconnect the TikTok account in Owner."),{status:409});
+  const response=await creatorInfo(token),creator=response.data||{},options=Array.isArray(creator.privacy_level_options)?creator.privacy_level_options:[];
+  return {username:clean(creator.creator_username,100),nickname:clean(creator.creator_nickname,180),privacyOptions:options,commentDisabled:!!creator.comment_disabled,duetDisabled:!!creator.duet_disabled,stitchDisabled:!!creator.stitch_disabled,maxVideoDurationSec:Number(creator.max_video_post_duration_sec)||0,canPost:creator.creator_can_post!==false&&creator.can_post!==false};
+}
 async function tiktokStatus(token,publishId,username){
   const result=await jsonRequest("https://open.tiktokapis.com/v2/post/publish/status/fetch/",{method:"POST",token,body:{publish_id:publishId}}),data=result.data||{},status=String(data.status||"");
   if(status==="PUBLISH_COMPLETE"){
     const id=String(data.publicaly_available_post_id?.[0]||data.publicly_available_post_id?.[0]||"");
-    return {status:"published",postId:id,url:id?`https://www.tiktok.com/@${encodeURIComponent(username||"")}/video/${encodeURIComponent(id)}`:""};
+    return {status:"published",postId:id,url:id?(`https://www.tiktok.com/@${encodeURIComponent(username||"")}/video/${encodeURIComponent(id)}`):""};
   }
   if(status==="FAILED")return {status:"failed",error:clean(data.fail_reason||"TikTok could not publish this video.",360)};
   return {status:"processing"};
 }
-async function publishTikTok(pool,campaign,media){
-  const {row,auth}=await readStoredSocialConnection(pool,"tiktok"),token=String(auth.accessToken||"");if(!token)throw Object.assign(new Error("Reconnect the TikTok account in Owner."),{status:409});
-  if(!media?.buffer||!media.contentType.startsWith("video/"))throw Object.assign(new Error("TikTok direct publishing requires a video uploaded to the campaign from the school portal."),{status:400});
+async function publishTikTok(pool,campaign,media,options={}){
+  const {auth}=await readStoredSocialConnection(pool,"tiktok"),token=String(auth.accessToken||"");
+  if(!token)throw Object.assign(new Error("Reconnect the TikTok account in Owner."),{status:409});
+  if(!media?.buffer||!media.contentType.startsWith("video/"))throw Object.assign(new Error("TikTok direct publishing requires a video uploaded to the campaign from this portal."),{status:400});
   if(media.buffer.length<1||media.buffer.length>25*1024*1024)throw Object.assign(new Error("TikTok video uploads must be between 1 byte and 25 MB."),{status:413});
   const info=await creatorInfo(token),creator=info.data||{},privacy=Array.isArray(creator.privacy_level_options)?creator.privacy_level_options:[];
-  if(!privacy.includes("PUBLIC_TO_EVERYONE"))throw Object.assign(new Error("This TikTok account does not currently allow public posting through the connected app."),{status:409});
-  const title=campaignCaption(campaign).slice(0,2200),init=await jsonRequest("https://open.tiktokapis.com/v2/post/publish/video/init/",{method:"POST",token,body:{post_info:{title,privacy_level:"PUBLIC_TO_EVERYONE",disable_comment:false,disable_duet:false,disable_stitch:false},source_info:{source:"FILE_UPLOAD",video_size:media.buffer.length,chunk_size:media.buffer.length,total_chunk_count:1}}});
-  const publishId=String(init.data?.publish_id||""),uploadUrl=String(init.data?.upload_url||"");if(!publishId||!uploadUrl)throw new Error("TikTok did not return an upload session.");
+  if(creator.creator_can_post===false||creator.can_post===false)throw Object.assign(new Error("This TikTok account cannot publish right now. Try again later."),{status:409});
+  const privacyLevel=clean(options.privacyLevel,40);
+  if(!privacyLevel||!privacy.includes(privacyLevel))throw Object.assign(new Error("Choose a TikTok visibility option returned for the connected school account."),{status:400});
+  if(options.consent!==true)throw Object.assign(new Error("Confirm TikTok’s Music Usage Confirmation before publishing."),{status:400});
+  const maxDuration=Number(creator.max_video_post_duration_sec)||0,duration=Number(media.durationSeconds);
+  if(!Number.isFinite(duration)||duration<=0)throw Object.assign(new Error("TikTok requires a video with readable duration metadata. Re-upload the video from the portal."),{status:400});
+  if(maxDuration&&duration>maxDuration)throw Object.assign(new Error(`This video is longer than the connected TikTok account’s ${maxDuration}-second limit.`),{status:400});
+  const yourBrand=options.brandOrganicToggle===true,brandedContent=options.brandContentToggle===true;
+  if(options.disclosure===true&&!yourBrand&&!brandedContent)throw Object.assign(new Error("Choose whether the TikTok post promotes the school’s own brand or branded content."),{status:400});
+  const title=campaignCaption(campaign).slice(0,2200),init=await jsonRequest("https://open.tiktokapis.com/v2/post/publish/video/init/",{method:"POST",token,body:{post_info:{title,privacy_level:privacyLevel,disable_comment:!!creator.comment_disabled||options.allowComment!==true,disable_duet:!!creator.duet_disabled||options.allowDuet!==true,disable_stitch:!!creator.stitch_disabled||options.allowStitch!==true,brand_organic_toggle:yourBrand,brand_content_toggle:brandedContent},source_info:{source:"FILE_UPLOAD",video_size:media.buffer.length,chunk_size:media.buffer.length,total_chunk_count:1}}});
+  const publishId=String(init.data?.publish_id||""),uploadUrl=String(init.data?.upload_url||"");
+  if(!publishId||!uploadUrl)throw new Error("TikTok did not return an upload session.");
   const uploaded=await fetch(uploadUrl,{method:"PUT",headers:{"Content-Type":media.contentType,"Content-Length":String(media.buffer.length),"Content-Range":`bytes 0-${media.buffer.length-1}/${media.buffer.length}`},body:media.buffer,signal:AbortSignal.timeout(60000)});
   if(!uploaded.ok)throw Object.assign(new Error("TikTok created the upload session but rejected the video file."),{status:502});
-  const username=clean(creator.creator_username||row.account_info?.username||"",100),result=await tiktokStatus(token,publishId,username);
-  return result.status==="published"?result:{status:"processing",publishId};
+  return {status:"processing",publishId};
 }
-async function publishSocialCampaign({pool,campaign,media}){
+async function publishYouTube(pool,campaign,media){
+  const {auth}=await readStoredSocialConnection(pool,"youtube"),token=String(auth.accessToken||"");
+  if(!token)throw Object.assign(new Error("Reconnect the school YouTube channel in Owner."),{status:409});
+  if(!media?.buffer||!media.contentType.startsWith("video/"))throw Object.assign(new Error("YouTube publishing requires a video uploaded to this campaign from the portal."),{status:400});
+  if(media.buffer.length<1||media.buffer.length>25*1024*1024)throw Object.assign(new Error("YouTube campaign video uploads must be 25 MB or smaller."),{status:413});
+  const boundary=`dipvtc-${crypto.randomBytes(18).toString("hex")}`,metadata=JSON.stringify({snippet:{title:clean(campaign.headline||campaign.title,100),description:campaignCaption(campaign),categoryId:"27"},status:{privacyStatus:"public"}});
+  const preamble=Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadata}\r\n--${boundary}\r\nContent-Type: ${media.contentType}\r\nContent-Transfer-Encoding: binary\r\n\r\n`),ending=Buffer.from(`\r\n--${boundary}--\r\n`),body=Buffer.concat([preamble,media.buffer,ending]);
+  const response=await fetch("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=multipart&part=snippet,status&notifySubscribers=false",{method:"POST",headers:{Authorization:`Bearer ${token}`,"Content-Type":`multipart/related; boundary=${boundary}`,"Content-Length":String(body.length)},body,signal:AbortSignal.timeout(120000)}),data=await response.json().catch(()=>({}));
+  if(!response.ok||data.error)throw Object.assign(new Error(platformError(data,"YouTube could not publish this video.")),{status:502});
+  const id=String(data.id||"");if(!id)throw Object.assign(new Error("YouTube accepted no video ID for this campaign."),{status:502});
+  return {status:"processing",publishId:id};
+}
+async function publishSocialCampaign({pool,campaign,media,platformOptions}){
   if(campaign.channel==="Facebook")return publishMeta(pool,campaign,media,"Facebook");
   if(campaign.channel==="Instagram")return publishMeta(pool,campaign,media,"Instagram");
-  if(campaign.channel==="TikTok")return publishTikTok(pool,campaign,media);
-  throw Object.assign(new Error("Direct publishing is currently supported for Facebook, Instagram and TikTok only."),{status:409});
+  if(campaign.channel==="TikTok")return publishTikTok(pool,campaign,media,platformOptions||{});
+  if(campaign.channel==="YouTube")return publishYouTube(pool,campaign,media);
+  throw Object.assign(new Error("Direct publishing is currently supported for Facebook, Instagram, TikTok and YouTube campaigns."),{status:409});
+}
+async function youtubeStatus(token,videoId){
+  const data=await jsonRequest(`https://www.googleapis.com/youtube/v3/videos?part=status,processingDetails&id=${encodeURIComponent(videoId)}`,{token});
+  const item=data.items?.[0];if(!item)return {status:"processing"};
+  const processing=String(item.processingDetails?.processingStatus||""),upload=String(item.status?.uploadStatus||"");
+  if(processing==="failed"||processing==="terminated"||upload==="failed"||upload==="rejected")return {status:"failed",error:"YouTube could not process this video. Check its format and try again."};
+  if(processing&&processing!=="succeeded"||upload==="uploaded")return {status:"processing"};
+  const id=String(item.id||videoId);return {status:"published",postId:id,url:`https://www.youtube.com/watch?v=${encodeURIComponent(id)}`};
 }
 async function checkSocialPublish({pool,provider,publishId}){
   if(provider==="tiktok"){
-    const {row,auth}=await readStoredSocialConnection(pool,"tiktok");return tiktokStatus(String(auth.accessToken||""),publishId,clean(row.account_info?.username||"",100));
+    const {row,auth}=await readStoredSocialConnection(pool,"tiktok"),token=String(auth.accessToken||"");let username=clean(row.account_info?.username||"",100);
+    if(!username){try{username=clean((await creatorInfo(token)).data?.creator_username,100);}catch{}}
+    return tiktokStatus(token,publishId,username);
+  }
+  if(provider==="youtube"){
+    const {auth}=await readStoredSocialConnection(pool,"youtube");return youtubeStatus(String(auth.accessToken||""),publishId);
   }
   if(provider==="meta"){
     const {auth}=await readStoredSocialConnection(pool,"meta"),page=metaPage(auth),status=await metaGet(publishId,page.accessToken,{fields:"status_code"});
@@ -91,4 +133,4 @@ async function checkSocialPublish({pool,provider,publishId}){
   }
   throw Object.assign(new Error("This platform does not have a pending post."),{status:409});
 }
-module.exports={publishSocialCampaign,checkSocialPublish};
+module.exports={publishSocialCampaign,checkSocialPublish,getTikTokCreatorInfo};
