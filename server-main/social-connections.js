@@ -140,7 +140,7 @@ function installSocialConnectionRoutes(app,{pool,requireRole,publicUrl}) {
       const state=crypto.randomBytes(32).toString("base64url"),verifier=crypto.randomBytes(48).toString("base64url"),redirectUri=callbackUrl(req,provider);
       await pool.query("DELETE FROM front_desk_social_oauth_states WHERE expires_at<NOW() OR consumed_at IS NOT NULL");
       await pool.query("INSERT INTO front_desk_social_oauth_states(state_hash,provider,initiated_by,verifier_ciphertext,expires_at) VALUES($1,$2,$3,$4,NOW()+INTERVAL '10 minutes')",[hash(state),provider,req.user.id,encrypt(verifier)]);
-      const params=new URLSearchParams({client_id:process.env[settings.clientId],redirect_uri:redirectUri,response_type:"code",scope:settings.scopes.join(provider==="meta"?",":" "),state});
+      const params=new URLSearchParams({client_id:process.env[settings.clientId],redirect_uri:redirectUri,response_type:"code",scope:settings.scopes.join(provider==="meta"||provider==="tiktok"?",":" "),state});
       if(provider==="tiktok"){params.set("client_key",process.env[settings.clientId]);params.delete("client_id");}
       if(provider==="youtube"){params.set("access_type","offline");params.set("prompt","consent");params.set("include_granted_scopes","true");}
       if(provider==="linkedin")params.set("state",state);
