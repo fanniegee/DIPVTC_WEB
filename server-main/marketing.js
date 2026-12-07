@@ -1,3 +1,6 @@
+const express = require("express");
+const crypto = require("node:crypto");
+
 const CHANNELS = [
   ["Facebook", "dipvtc_site_facebook", "https://www.facebook.com/"],
   ["WhatsApp", "dipvtc_site_whatsapp", "https://www.whatsapp.com/"],

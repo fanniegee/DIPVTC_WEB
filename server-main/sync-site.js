@@ -13,6 +13,10 @@ async function main() {
     if (excludedRoots.has(entry.name) || entry.name === "server.js") continue;
     const source = path.join(siteRoot, entry.name);
     const destination = path.join(publicRoot, entry.name);
+    if (entry.name === "about.html") {
+      try { await fs.access(destination); console.log("Preserving existing generated about.html"); continue; }
+      catch (error) { if (error.code !== "ENOENT") throw error; }
+    }
     const filter = child => {
       const relative = path.relative(siteRoot, child).split(path.sep).join("/");
       return relative !== bundledEngine && !relative.startsWith(`${bundledEngine}/`);
