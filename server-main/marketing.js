@@ -17,7 +17,7 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 function httpsUrl(value, {optional = false, relative = false} = {}) {
   const text = clean(value, 2000);
   if (!text && optional) return "";
-  if (relative && /^\/assets\/[\w./ -]+$/i.test(text)) return text;
+  if (relative && (/^\/assets\/[\w./ -]+$/i.test(text)||/^\/api\/front-desk\/marketing\/media\/[0-9a-f-]{36}\/download$/i.test(text))) return text;
   try { const url = new URL(text); return url.protocol === "https:" ? url.href : null; }
   catch { return null; }
 }
@@ -56,10 +56,22 @@ async function ensureMarketingTables(pool) {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     CREATE INDEX IF NOT EXISTS front_desk_campaign_status_idx ON front_desk_marketing_campaigns(status, scheduled_at, updated_at DESC);
+    CREATE TABLE IF NOT EXISTS front_desk_marketing_assets (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      campaign_id UUID NOT NULL REFERENCES front_desk_marketing_campaigns(id) ON DELETE CASCADE,
+      storage_key TEXT NOT NULL UNIQUE,
+      original_name VARCHAR(255) NOT NULL,
+      content_type VARCHAR(100) NOT NULL,
+      byte_size BIGINT NOT NULL CHECK (byte_size > 0),
+      uploaded_by UUID REFERENCES app_users(id) ON DELETE SET NULL,
+      is_current BOOLEAN NOT NULL DEFAULT TRUE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS front_desk_marketing_assets_campaign_idx ON front_desk_marketing_assets(campaign_id, created_at DESC);
   `);
 }
 
-function installMarketingRoutes(app, {pool, requireRole}) {
+function installMarketingRoutes(app, {pool, requireRole, learningObjectUrl, mediaStorageReady}) {
   const desk = requireRole("front_desk", "owner", "admin");
   const review = requireRole("principal", "owner", "admin");
   const view = requireRole("front_desk", "principal", "owner", "admin");
@@ -96,7 +108,7 @@ function installMarketingRoutes(app, {pool, requireRole}) {
       const roleTitle = String(req.user.role_title || "").toLowerCase();
       const canReview = ["principal", "admin", "owner"].includes(ownRole) || roleTitle.includes("principal") || assignedNames.some(name => name === "principal");
       res.setHeader("Cache-Control", "no-store");
-      res.json({channels, campaigns:campaigns.rows, canReview, canCreate:["front_desk","admin","owner"].includes(ownRole) || roleTitle.includes("front desk") || assignedNames.includes("front desk"), canPublish:ownRole === "front_desk" || roleTitle.includes("front desk") || assignedNames.includes("front desk")});
+      res.json({channels, campaigns:campaigns.rows, canReview, canCreate:["front_desk","admin","owner"].includes(ownRole) || roleTitle.includes("front desk") || assignedNames.includes("front desk"), canPublish:ownRole === "front_desk" || roleTitle.includes("front desk") || assignedNames.includes("front desk"),mediaUploadsEnabled:!!mediaStorageReady(),mediaMaxUploadMb:Math.max(1,Math.min(25,Number(process.env.MEDIA_MAX_UPLOAD_MB)||25))});
     } catch (error) { next(error); }
   });
 
@@ -121,6 +133,33 @@ function installMarketingRoutes(app, {pool, requireRole}) {
       await pool.query(`UPDATE front_desk_marketing_campaigns SET title=$2,objective=$3,audience=$4,channel=$5,headline=$6,caption=$7,call_to_action=$8,media_url=$9,scheduled_at=$10,status=$11,
         reviewed_by=CASE WHEN $11='awaiting_review' THEN NULL ELSE reviewed_by END,reviewed_at=CASE WHEN $11='awaiting_review' THEN NULL ELSE reviewed_at END,review_note=CASE WHEN $11='awaiting_review' THEN '' ELSE review_note END,updated_at=NOW() WHERE id=$1`,[row.id,title,objective,audience,channel,headline,caption,cta,media,scheduled||null,status]);await pool.query("INSERT INTO app_audit_log(user_id,action,target_key) VALUES($1,'marketing-campaign-updated',$2)",[req.user.id,`${row.id} · ${status}`]);res.json({ok:true,status});
     }catch(error){next(error);}
+  });
+
+  app.post("/api/front-desk/marketing/campaigns/:id/media", desk, express.raw({type:()=>true,limit:`${Math.max(1,Math.min(25,Number(process.env.MEDIA_MAX_UPLOAD_MB)||25))}mb`}), async(req,res,next)=>{
+    const campaignId=String(req.params.id||""),buffer=req.body,type=String(req.get("content-type")||"").split(";")[0].toLowerCase();
+    if(!uuid.test(campaignId)||!Buffer.isBuffer(buffer)||!buffer.length)return res.status(400).json({error:"Choose a non-empty image or video to attach."});
+    const extensions={"image/jpeg":"jpg","image/png":"png","image/webp":"webp","image/gif":"gif","video/mp4":"mp4","video/webm":"webm","video/quicktime":"mov"};
+    if(!extensions[type])return res.status(415).json({error:"Use a JPG, PNG, WebP, GIF, MP4, WebM or MOV file."});
+    const maxBytes=Math.max(1,Math.min(25,Number(process.env.MEDIA_MAX_UPLOAD_MB)||25))*1024*1024;
+    if(buffer.length>maxBytes)return res.status(413).json({error:"This file exceeds the configured media upload limit."});
+    if(!mediaStorageReady())return res.status(503).json({error:"School media storage is not ready. Ask the Owner to configure the school media bucket."});
+    let key,uploaded=false;
+    try{
+      const found=await pool.query("SELECT id,status FROM front_desk_marketing_campaigns WHERE id=$1",[campaignId]);
+      if(!found.rowCount)return res.status(404).json({error:"Campaign not found."});
+      if(!["draft","changes_requested"].includes(found.rows[0].status))return res.status(409).json({error:"Only a draft or returned campaign can receive new media."});
+      const rawName=String(req.get("x-media-name")||"campaign-media");let original=rawName;try{original=decodeURIComponent(rawName)}catch{}original=original.split(/[\\/]/).pop().replace(/[^\p{L}\p{N}._ -]/gu,"_").slice(0,255)||"campaign-media";
+      key=`learning/marketing/${campaignId}/${crypto.randomUUID()}.${extensions[type]}`;
+      const put=await fetch(learningObjectUrl("PUT",key,300),{method:"PUT",headers:{"Content-Type":type},body:buffer});
+      if(!put.ok)throw Object.assign(new Error("The school media bucket rejected this upload. Check its access settings."),{status:502});uploaded=true;
+      const client=await pool.connect();let asset;
+      try{await client.query("BEGIN");const locked=await client.query("SELECT status FROM front_desk_marketing_campaigns WHERE id=$1 FOR UPDATE",[campaignId]);if(!locked.rowCount||!["draft","changes_requested"].includes(locked.rows[0].status))throw Object.assign(new Error("This campaign changed status during upload. Refresh and try again."),{status:409});await client.query("UPDATE front_desk_marketing_assets SET is_current=FALSE WHERE campaign_id=$1 AND is_current=TRUE",[campaignId]);asset=await client.query("INSERT INTO front_desk_marketing_assets(campaign_id,storage_key,original_name,content_type,byte_size,uploaded_by) VALUES($1,$2,$3,$4,$5,$6) RETURNING id,original_name,content_type,byte_size,created_at",[campaignId,key,original,type,buffer.length,req.user.id]);const mediaUrl=`/api/front-desk/marketing/media/${asset.rows[0].id}/download`;await client.query("UPDATE front_desk_marketing_campaigns SET media_url=$2,updated_at=NOW() WHERE id=$1",[campaignId,mediaUrl]);await client.query("INSERT INTO app_audit_log(user_id,action,target_key) VALUES($1,'marketing-media-uploaded',$2)",[req.user.id,`${campaignId} · ${asset.rows[0].id}`]);await client.query("COMMIT")}catch(error){await client.query("ROLLBACK").catch(()=>{});throw error}finally{client.release()}
+      res.status(201).json({asset:asset.rows[0],mediaUrl:`/api/front-desk/marketing/media/${asset.rows[0].id}/download`});
+    }catch(error){if(uploaded&&key){try{await fetch(learningObjectUrl("DELETE",key,60),{method:"DELETE"})}catch{}}next(error)}
+  });
+
+  app.get("/api/front-desk/marketing/media/:id/download",view,async(req,res,next)=>{
+    try{if(!uuid.test(String(req.params.id||"")))return res.status(400).send("Invalid campaign media.");const result=await pool.query("SELECT a.storage_key,a.original_name,a.content_type,a.byte_size FROM front_desk_marketing_assets a JOIN front_desk_marketing_campaigns c ON c.id=a.campaign_id WHERE a.id=$1 AND a.is_current=TRUE",[req.params.id]);if(!result.rowCount)return res.status(404).send("Campaign media was not found.");const asset=result.rows[0],upstream=await fetch(learningObjectUrl("GET",asset.storage_key,300));if(!upstream.ok||!upstream.body)throw Object.assign(new Error("The media file could not be retrieved from school storage."),{status:502});const safeName=asset.original_name.replace(/[\r\n"\\]/g,"_");res.setHeader("Cache-Control","private, no-store");res.setHeader("X-Content-Type-Options","nosniff");res.setHeader("Content-Type",asset.content_type);res.setHeader("Content-Length",String(asset.byte_size));res.setHeader("Content-Disposition",`attachment; filename="${safeName.replace(/[^\x20-\x7E]/g,"_")}"; filename*=UTF-8''${encodeURIComponent(safeName)}`);require("node:stream").Readable.fromWeb(upstream.body).on("error",next).pipe(res)}catch(error){next(error)}
   });
 
   app.post("/api/front-desk/marketing/campaigns/:id/review", review, async(req,res,next)=>{

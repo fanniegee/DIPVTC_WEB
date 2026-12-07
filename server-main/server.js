@@ -345,7 +345,7 @@ function requireRole(...roles) {
   };
 }
 frontDesk.installFrontDeskRoutes(app, { pool, requireRole, mailer });
-marketing.installMarketingRoutes(app, { pool, requireRole });
+marketing.installMarketingRoutes(app, { pool, requireRole, learningObjectUrl, mediaStorageReady });
 app.use("/exam-mark-entry", requireRole("teacher","principal","admin","owner"));
 function keysForRole(role, roleTitle = "") {
   if (role === "owner") return [...OWNER_KEYS];
