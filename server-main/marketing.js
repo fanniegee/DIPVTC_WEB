@@ -1,5 +1,6 @@
 const express = require("express");
 const crypto = require("node:crypto");
+const {publishSocialCampaign,checkSocialPublish}=require('./social-publishing');
 
 const CHANNELS = [
   ["Facebook", "dipvtc_site_facebook", "https://www.facebook.com/"],
@@ -58,6 +59,11 @@ async function ensureMarketingTables(pool) {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+    ALTER TABLE front_desk_marketing_campaigns ADD COLUMN IF NOT EXISTS platform_provider VARCHAR(24);
+    ALTER TABLE front_desk_marketing_campaigns ADD COLUMN IF NOT EXISTS platform_publish_id TEXT;
+    ALTER TABLE front_desk_marketing_campaigns ADD COLUMN IF NOT EXISTS platform_post_id TEXT;
+    ALTER TABLE front_desk_marketing_campaigns ADD COLUMN IF NOT EXISTS platform_status VARCHAR(24);
+    ALTER TABLE front_desk_marketing_campaigns ADD COLUMN IF NOT EXISTS publish_error TEXT NOT NULL DEFAULT '';
     CREATE INDEX IF NOT EXISTS front_desk_campaign_status_idx ON front_desk_marketing_campaigns(status, scheduled_at, updated_at DESC);
     CREATE TABLE IF NOT EXISTS front_desk_marketing_assets (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -171,12 +177,36 @@ function installMarketingRoutes(app, {pool, requireRole, learningObjectUrl, medi
     try{const result=await pool.query(`UPDATE front_desk_marketing_campaigns SET status=$2,reviewed_by=$3,reviewed_at=NOW(),review_note=$4,updated_at=NOW() WHERE id=$1 AND status='awaiting_review' RETURNING id,title`,[id,status,req.user.id,note]);if(!result.rowCount)return res.status(409).json({error:"This campaign is no longer awaiting review. Refresh the list."});await pool.query("INSERT INTO app_audit_log(user_id,action,target_key) VALUES($1,'marketing-campaign-reviewed',$2)",[req.user.id,`${id} · ${status}`]);res.json({ok:true,status});}catch(error){next(error);}
   });
 
+  async function campaignMediaForPublishing(item,req,provider){
+    const raw=String(item.media_url||"").trim();if(!raw)return null;
+    let url="",contentType="",requiresDownload=false;
+    const privateMatch=raw.match(/^\/api\/front-desk\/marketing\/media\/([0-9a-f-]{36})\/download$/i);
+    if(privateMatch){const found=await pool.query("SELECT storage_key,content_type,byte_size FROM front_desk_marketing_assets WHERE id=$1 AND campaign_id=$2 AND is_current=TRUE",[privateMatch[1],item.id]);if(!found.rowCount)throw Object.assign(new Error("The campaign’s saved media could not be found."),{status:404});const asset=found.rows[0];contentType=String(asset.content_type||"").toLowerCase();url=String(learningObjectUrl("GET",asset.storage_key,600));requiresDownload=provider==="tiktok";if(requiresDownload&&Number(asset.byte_size)>25*1024*1024)throw Object.assign(new Error("TikTok video uploads must be 25 MB or smaller. Reduce the video size and upload it again."),{status:413});
+    }else if(raw.startsWith("/assets/")){const base=String(process.env.PUBLIC_BASE_URL||"https://www.dipvtc.com").replace(/\/+$/g,"");url=new URL(raw,base).toString();contentType=/\.(mp4|mov|webm)(?:[?#]|$)/i.test(raw)?"video/mp4":/\.(jpg|jpeg|png|webp|gif)(?:[?#]|$)/i.test(raw)?"image/jpeg":"application/octet-stream";requiresDownload=provider==="tiktok";
+    }else{url=httpsUrl(raw);if(!url)throw Object.assign(new Error("Campaign media must use a public HTTPS link or uploaded school media."),{status:400});contentType=/\.(mp4|mov|webm)(?:[?#]|$)/i.test(url)?"video/mp4":/\.(jpg|jpeg|png|webp|gif)(?:[?#]|$)/i.test(url)?"image/jpeg":"application/octet-stream";if(provider==="tiktok")throw Object.assign(new Error("For TikTok, upload the video to the campaign from the school portal so it can be securely sent to TikTok."),{status:400});}
+    const media={url,contentType,buffer:null};if(requiresDownload){const upstream=await fetch(url,{signal:AbortSignal.timeout(30000)});if(!upstream.ok)throw Object.assign(new Error("The campaign video could not be read from school storage."),{status:502});const actualType=String(upstream.headers.get("content-type")||contentType).split(";")[0].toLowerCase();if(!actualType.startsWith("video/"))throw Object.assign(new Error("TikTok direct publishing requires an MP4, MOV or WebM video."),{status:415});const bytes=Buffer.from(await upstream.arrayBuffer());if(!bytes.length||bytes.length>25*1024*1024)throw Object.assign(new Error("TikTok video uploads must be between 1 byte and 25 MB."),{status:413});media.contentType=actualType;media.buffer=bytes;}
+    return media;
+  }
   app.post("/api/front-desk/marketing/campaigns/:id/publish", desk, async(req,res,next)=>{
-    const id=String(req.params.id||""),url=httpsUrl(req.body?.publishedUrl),publishedAt=clean(req.body?.publishedAt,40);
-    if(!uuid.test(id)||!url||(publishedAt&&Number.isNaN(Date.parse(publishedAt))))return res.status(400).json({error:"Enter the public HTTPS link to the post and its publishing date."});
-    try{const result=await pool.query(`UPDATE front_desk_marketing_campaigns SET status='published',published_url=$2,published_at=$3,updated_at=NOW() WHERE id=$1 AND status='approved' RETURNING title`,[id,url,publishedAt||new Date().toISOString()]);if(!result.rowCount)return res.status(409).json({error:"Only an approved campaign can be marked as published. Refresh the list."});await pool.query("INSERT INTO app_audit_log(user_id,action,target_key) VALUES($1,'marketing-campaign-published',$2)",[req.user.id,`${id} · ${url}`.slice(0,180)]);res.json({ok:true});}catch(error){next(error);}
+    const id=String(req.params.id||"");if(!uuid.test(id))return res.status(400).json({error:"Invalid campaign."});
+    const channelResult=await pool.query("SELECT channel FROM front_desk_marketing_campaigns WHERE id=$1",[id]);if(!channelResult.rowCount)return res.status(404).json({error:"Campaign not found."});
+    const channel=channelResult.rows[0].channel,provider=channel==="Facebook"||channel==="Instagram"?"meta":channel==="TikTok"?"tiktok":"";if(!provider)return res.status(409).json({error:"Direct publishing is available for Facebook, Instagram and TikTok campaigns."});
+    const started=await pool.query("UPDATE front_desk_marketing_campaigns SET platform_provider=$2,platform_status='submitting',publish_error='',updated_at=NOW() WHERE id=$1 AND status='approved' AND (platform_status IS NULL OR platform_status IN ('failed','')) RETURNING *",[id,provider]);
+    if(!started.rowCount){const current=await pool.query("SELECT status,platform_status FROM front_desk_marketing_campaigns WHERE id=$1",[id]);if(!current.rowCount)return res.status(404).json({error:"Campaign not found."});const reason=current.rows[0].status!=="approved"?"Management must approve this campaign before it can be published.":"This campaign is already being published or has been published. Refresh its status instead of sending it twice.";return res.status(409).json({error:reason});}
+    try{const item=started.rows[0],media=await campaignMediaForPublishing(item,req,provider),result=await publishSocialCampaign({pool,campaign:item,media});
+      if(result.status==="published"){await pool.query("UPDATE front_desk_marketing_campaigns SET status='published',platform_status='published',platform_publish_id=NULL,platform_post_id=$2,published_url=$3,published_at=NOW(),publish_error='',updated_at=NOW() WHERE id=$1",[id,result.postId||null,result.url||""]);await pool.query("INSERT INTO app_audit_log(user_id,action,target_key) VALUES($1,'marketing-campaign-published-directly',$2)",[req.user.id,`${id} · ${provider}`]);return res.json({ok:true,status:"published",publishedUrl:result.url||"",postId:result.postId||""});}
+      await pool.query("UPDATE front_desk_marketing_campaigns SET platform_status='processing',platform_publish_id=$2,publish_error='',updated_at=NOW() WHERE id=$1",[id,result.publishId]);await pool.query("INSERT INTO app_audit_log(user_id,action,target_key) VALUES($1,'marketing-campaign-publishing',$2)",[req.user.id,`${id} · ${provider}`]);return res.json({ok:true,status:"processing"});
+    }catch(error){const message=clean(error.message||"The platform could not publish this campaign.",360);await pool.query("UPDATE front_desk_marketing_campaigns SET platform_status='failed',publish_error=$2,updated_at=NOW() WHERE id=$1",[id,message]);next(error);}
   });
-
+  app.post("/api/front-desk/marketing/campaigns/:id/publish-status",desk,async(req,res,next)=>{
+    const id=String(req.params.id||"");if(!uuid.test(id))return res.status(400).json({error:"Invalid campaign."});
+    try{const found=await pool.query("SELECT platform_provider,platform_publish_id,platform_status,status FROM front_desk_marketing_campaigns WHERE id=$1",[id]);if(!found.rowCount)return res.status(404).json({error:"Campaign not found."});const row=found.rows[0];if(row.platform_status!=="processing"||!row.platform_publish_id)return res.status(409).json({error:"This campaign has no pending platform post."});
+      const result=await checkSocialPublish({pool,provider:row.platform_provider,publishId:row.platform_publish_id});
+      if(result.status==="published"){await pool.query("UPDATE front_desk_marketing_campaigns SET status='published',platform_status='published',platform_publish_id=NULL,platform_post_id=$2,published_url=$3,published_at=NOW(),publish_error='',updated_at=NOW() WHERE id=$1",[id,result.postId||null,result.url||""]);await pool.query("INSERT INTO app_audit_log(user_id,action,target_key) VALUES($1,'marketing-campaign-published-directly',$2)",[req.user.id,`${id} · ${row.platform_provider}`]);return res.json({ok:true,status:"published",publishedUrl:result.url||""});}
+      if(result.status==="failed"){const message=clean(result.error||"The platform reported that the post failed.",360);await pool.query("UPDATE front_desk_marketing_campaigns SET platform_status='failed',publish_error=$2,platform_publish_id=NULL,updated_at=NOW() WHERE id=$1",[id,message]);return res.status(502).json({error:message});}
+      return res.json({ok:true,status:"processing"});
+    }catch(error){next(error);}
+  });
   app.patch("/api/front-desk/marketing/campaigns/:id/results", desk, async(req,res,next)=>{
     const id=String(req.params.id||""),count=Number(req.body?.leadCount),note=clean(req.body?.resultNote,2000);
     if(!uuid.test(id)||!Number.isInteger(count)||count<0||count>1000000)return res.status(400).json({error:"Enter a whole number of enquiries or leads attributed to this campaign."});

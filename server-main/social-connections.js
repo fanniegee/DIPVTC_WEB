@@ -193,4 +193,11 @@ function installSocialConnectionRoutes(app,{pool,requireRole,publicUrl}) {
   });
 }
 
-module.exports={ensureSocialConnectionTables,installSocialConnectionRoutes};
+async function readStoredSocialConnection(pool,provider){
+  const result=await pool.query("SELECT provider,account_id,account_name,account_info,token_ciphertext,refresh_ciphertext FROM front_desk_social_connections WHERE provider=$1",[provider]);
+  if(!result.rowCount)throw Object.assign(new Error(`Connect the school ${provider} account in Owner → School Account Connections first.`),{status:409});
+  const row=result.rows[0];let auth;
+  try{auth=JSON.parse(decrypt(row.token_ciphertext));}catch{throw Object.assign(new Error("The saved social authorization could not be read. Reconnect the account in Owner."),{status:409});}
+  return {row,auth};
+}
+module.exports={ensureSocialConnectionTables,installSocialConnectionRoutes,readStoredSocialConnection};
