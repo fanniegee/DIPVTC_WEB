@@ -119,11 +119,6 @@ function installFrontDeskRoutes(app, { pool, requireRole, mailer }) {
     }catch(error){next(error)}
   });
 
-  app.post("/api/front-desk/office-updates",deskAccess,async(req,res,next)=>{
-    const topic=clean(req.body?.topic,180),details=clean(req.body?.details,5000),category=clean(req.body?.category,60)||"General",destination=clean(req.body?.destination,100),priority=clean(req.body?.priority,16)||"Normal";
-    if(topic.length<3||details.length<2||!CATEGORIES.includes(category)||!DESTINATIONS.includes(destination)||!PRIORITIES.includes(priority))return res.status(400).json({error:"Choose a valid office, area and priority, then add a subject and update."});
-    const client=await pool.connect();try{await client.query("BEGIN");const result=await client.query(`INSERT INTO front_desk_cases(source,full_name,email,topic,details,category,destination,priority,status,created_by,updated_by) VALUES('staff',$1,$2,$3,$4,$5,$6,$7,'Routed',$8,$8) RETURNING id`,[clean(req.user.display_name||"Front Desk",180),clean(req.user.email,254),topic,details,category,destination,priority,req.user.id]);const id=result.rows[0].id;await client.query("INSERT INTO front_desk_case_updates(case_id,from_user,from_office,to_office,message) VALUES($1,$2,'Front Desk',$3,$4)",[id,req.user.id,destination,details]);await client.query("INSERT INTO app_audit_log(user_id,action,target_key) VALUES($1,'front-desk-office-update-created',$2)",[req.user.id,`${id} · Front Desk → ${destination}`]);await client.query("COMMIT");setHeader(res);res.status(201).json({ok:true,id,message:`Update routed to ${destination}. It is now available in the internal office communications panel.`});}catch(error){await client.query("ROLLBACK").catch(()=>{});next(error);}finally{client.release();}
-  });
 
   app.post("/api/staff/front-desk-message",requireRole("principal","teacher","admissions","finance","content","front_desk","driver","staff"),async(req,res,next)=>{
     const topic=clean(req.body?.topic,180),details=clean(req.body?.details,5000),category=clean(req.body?.category,60)||"General";
