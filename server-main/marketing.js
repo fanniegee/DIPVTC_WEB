@@ -122,6 +122,10 @@ function installMarketingRoutes(app, {pool, requireRole, learningObjectUrl, medi
     } catch (error) { next(error); }
   });
 
+  app.get("/api/front-desk/marketing/weekly-task",desk,async(req,res,next)=>{
+    try{const result=await pool.query(`SELECT (date_trunc('week',NOW() AT TIME ZONE 'Africa/Johannesburg'))::date AS week_start,((date_trunc('week',NOW() AT TIME ZONE 'Africa/Johannesburg')+INTERVAL '6 days'))::date AS week_end,(SELECT COUNT(*)::int FROM front_desk_marketing_campaigns c WHERE c.submitted_by=$1 AND c.created_at>=((date_trunc('week',NOW() AT TIME ZONE 'Africa/Johannesburg')) AT TIME ZONE 'Africa/Johannesburg') AND c.created_at<((date_trunc('week',NOW() AT TIME ZONE 'Africa/Johannesburg')+INTERVAL '1 week') AT TIME ZONE 'Africa/Johannesburg')) AS campaigns`,[req.user.id]);const row=result.rows[0]||{},campaigns=Number(row.campaigns||0),target=3;setHeader(res);res.json({weekStart:row.week_start,weekEnd:row.week_end,campaigns,target,completed:campaigns>=target});}catch(error){next(error);}
+  });
+
   app.get("/api/front-desk/marketing/tiktok-creator-info",desk,async(req,res,next)=>{
     try{res.setHeader("Cache-Control","no-store");res.json(await getTikTokCreatorInfo(pool));}catch(error){next(error);}
   });
