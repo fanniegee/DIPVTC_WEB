@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
   <style>
-    *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f4f6f9;color:#172b49;font:400 15px Montserrat,Arial,sans-serif}.card{width:min(430px,92vw);background:#fff;padding:30px;border-radius:18px;box-shadow:0 18px 60px #102b5918}.brand{font-weight:900;color:#e67e22}.brand span{color:#0a1931}h1{font-size:25px;font-weight:800;margin:8px 0}p{color:#64748b;line-height:1.6}.field{display:block;margin:16px 0 6px;font-size:12px;font-weight:700}input{width:100%;padding:12px;border:1px solid #cbd5e1;border-radius:9px;font:inherit}.button{width:100%;margin-top:18px;padding:13px;background:#0a1931;color:#fff;border:0;border-radius:9px;font:700 14px Montserrat,Arial,sans-serif;cursor:pointer}.message{min-height:20px;color:#a12626;font-size:13px;margin-top:12px}a{color:#0a1931}.install-cta{width:100%;padding:10px 12px;border:1px solid #ffbd82;border-radius:9px;background:#fff5eb;color:#0a1931;font:700 12px Montserrat,Arial,sans-serif;cursor:pointer}
+    *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f4f6f9;color:#172b49;font:400 15px Montserrat,Arial,sans-serif}.card{width:min(430px,92vw);background:#fff;padding:30px;border-radius:18px;box-shadow:0 18px 60px #102b5918}.brand{font-weight:900;color:#e67e22}.brand span{color:#0a1931}h1{font-size:25px;font-weight:800;margin:8px 0}p{color:#64748b;line-height:1.6}.field{display:block;margin:16px 0 6px;font-size:12px;font-weight:700}input{width:100%;padding:12px;border:1px solid #cbd5e1;border-radius:9px;font:inherit}.button{width:100%;margin-top:18px;padding:13px;background:#0a1931;color:#fff;border:0;border-radius:9px;font:700 14px Montserrat,Arial,sans-serif;cursor:pointer}.message{min-height:20px;color:#a12626;font-size:13px;margin-top:12px}a{color:#0a1931}.password-control{position:relative}.password-control input{min-height:48px;padding-right:82px}.password-toggle{position:absolute;right:6px;top:50%;transform:translateY(-50%);min-width:64px;min-height:40px;padding:8px;border:0;border-radius:7px;background:#edf2f8;color:#0a1931;font:700 12px Montserrat,Arial,sans-serif;cursor:pointer;touch-action:manipulation}.password-toggle:hover{background:#dce6f2}.password-toggle:focus-visible{outline:3px solid #4d91ff;outline-offset:2px}.install-cta{width:100%;padding:10px 12px;border:1px solid #ffbd82;border-radius:9px;background:#fff5eb;color:#0a1931;font:700 12px Montserrat,Arial,sans-serif;cursor:pointer}
   </style>
 </head>
 <body>
@@ -21,7 +21,7 @@
     <form id="login">
       <div id="credentialsFields">
       <label class="field" for="email">EMAIL</label><input id="email" type="email" autocomplete="username" required>
-      <label class="field" for="password">PASSWORD</label><input id="password" type="password" autocomplete="current-password" required>
+      <label class="field" for="password">PASSWORD</label><div class="password-control"><input id="password" type="password" autocomplete="current-password" required><button class="password-toggle" id="togglePassword" type="button" aria-controls="password" aria-pressed="false" aria-label="Show password">Show</button></div>
       <button class="button" id="loginSubmit" type="submit">Sign in</button>
       </div>
       <div id="twoFactorStep" hidden>
@@ -68,6 +68,8 @@
       title.textContent="Student Portal sign in"; hint.textContent="Open your personal learning dashboard using the account issued by Admissions.";
     }
     let twoFactorChallenge="";
+    const passwordField=document.getElementById("password"),togglePassword=document.getElementById("togglePassword");
+    togglePassword.addEventListener("click",()=>{const showing=passwordField.type==="password";passwordField.type=showing?"text":"password";togglePassword.textContent=showing?"Hide":"Show";togglePassword.setAttribute("aria-pressed",String(showing));togglePassword.setAttribute("aria-label",showing?"Hide password":"Show password");});
     document.getElementById("login").addEventListener("submit",async event=>{
       event.preventDefault();
       const message=document.getElementById("message");
