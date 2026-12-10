@@ -13,6 +13,7 @@ const frontDesk = require("./front-desk");
 const marketing = require("./marketing");
 const socialConnections = require("./social-connections");
 const staffProfile = require("./staff-profile");
+const payroll = require("./payroll");
 const installAcademicYearRoutes = require("./academic-years");
 const markingCalculations = require(path.resolve(__dirname, "../assets/DIPvtC-MARK-ENGINE-v4.1.0-local-test-ready/shared/calculations.js"));
 
@@ -1983,6 +1984,7 @@ async function seedInitialAccounts() {
 
 const academicYear = installAcademicYearRoutes(app, { pool, requireRole, schools: ADMISSION_SCHOOLS });
 staffProfile.installStaffProfileRoutes(app,{pool,requireRole,learningObjectUrl,mediaStorageReady});
+payroll.installPayrollRoutes(app,{pool,requireRole});
 
 let server;
 async function start() {
@@ -1998,6 +2000,7 @@ async function start() {
     await marketing.ensureMarketingTables(pool);
     await socialConnections.ensureSocialConnectionTables(pool);
     await staffProfile.ensureStaffProfileTables(pool);
+    await payroll.ensurePayrollTables(pool);
     await seedInitialAccounts();
     server = app.listen(port, host, () => {
       console.log(`DIPVTC server listening at http://${host}:${port}`);
