@@ -28,10 +28,15 @@ function decodeJson(value, fallback) {
   return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : fallback;
 }
 function decodeTasks(value) { let parsed = value; for (let i = 0; typeof parsed === "string" && i < 3; i++) { try { parsed = JSON.parse(parsed); } catch { return []; } } return Array.isArray(parsed) ? parsed : []; }
-function taskScore(tasks, email, period) {
+function taskScore(tasks, email, period, attendanceTask = null) {
   const assigned = tasks.filter(task => String(task.to || "").trim().toLowerCase() === String(email || "").trim().toLowerCase() && String(task.deadline || task.assignedAt || "").slice(0, 7) === period);
   const completed = assigned.filter(task => String(task.status).toLowerCase() === "completed").length;
-  return { score: assigned.length ? Math.round(completed / assigned.length * 100) : 100, assigned: assigned.length, completed };
+  if (attendanceTask?.assigned) {
+    assigned.push({ title: "Student Daily Attendance", status: attendanceTask.completed ? "completed" : "in_progress", systemTask: true });
+    if (attendanceTask.completed) return { score: Math.round((completed + 1) / assigned.length * 100), assigned: assigned.length, completed: completed + 1, attendanceTask };
+  }
+  const totalCompleted = completed;
+  return { score: assigned.length ? Math.round(totalCompleted / assigned.length * 100) : 100, assigned: assigned.length, completed: totalCompleted, attendanceTask };
 }
 function roleCode(title) {
   const text = String(title || "").trim(), normalized = text.toLowerCase();
@@ -87,13 +92,40 @@ function installPayrollRoutes(app, { pool, requireRole }) {
     const result = await client.query("SELECT monthly_amount,effective_from_month FROM staff_salary_role_rates WHERE role_code=$1 AND effective_from_month<=$2::date ORDER BY effective_from_month DESC LIMIT 1", [code, monthDate(period)]);
     return result.rows[0] ? Number(result.rows[0].monthly_amount) : null;
   }
+  async function attendanceTaskFor(client, member, period) {
+    if (member.role !== "teacher") return null;
+    const [year, month] = period.split("-").map(Number), monthStart = `${period}-01`;
+    const nextMonthStart = new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 10);
+    const monthEnd = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+    const nowParts = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Johannesburg", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date()).map(part => [part.type, part.value]));
+    const today = `${nowParts.year}-${nowParts.month}-${nowParts.day}`;
+    const closed = today > nextMonthStart || (today === nextMonthStart && (Number(nowParts.hour) > 0 || Number(nowParts.minute) >= 1));
+    const classes = (await client.query(
+      "SELECT DISTINCT c.id,c.name,c.level FROM classes c LEFT JOIN teacher_class_assignments a ON a.class_id=c.id AND a.teacher_id=$1 WHERE a.id IS NOT NULL OR (NULLIF(BTRIM($2),'') IS NOT NULL AND BTRIM($2) !~* '^(all sections?|whole school)$' AND LOWER(c.name)=LOWER(BTRIM($2))) ORDER BY c.name",
+      [member.id, String(member.section || "")]
+    )).rows;
+    if (!classes.length) return { assigned: false, completed: false, daysRecorded: 0, requiredDays: 0 };
+    const classNames = classes.map(row => row.name), weekdays = [];
+    for (let date = new Date(`${monthStart}T00:00:00Z`); date <= new Date(`${monthEnd}T00:00:00Z`); date.setUTCDate(date.getUTCDate() + 1)) {
+      const day = date.getUTCDay(); if (day !== 0 && day !== 6) weekdays.push(date.toISOString().slice(0, 10));
+    }
+    const elapsedDays = weekdays.filter(date => date <= today), cutoffAt = `${nextMonthStart}T00:01:00+02:00`;
+    const records = (await client.query(
+      "SELECT DISTINCT attendance_date::text AS attendance_date,class_name FROM exam_mark_attendance_audit WHERE recorded_by=$1 AND attendance_date BETWEEN $2::date AND $3::date AND attendance_date<=$4::date AND class_name=ANY($5::text[]) AND recorded_at<=$6::timestamptz",
+      [member.id, monthStart, monthEnd, today, classNames, cutoffAt]
+    )).rows;
+    const saved = new Set(records.map(row => `${String(row.class_name).toLowerCase()}|${String(row.attendance_date).slice(0, 10)}`));
+    const daysRecorded = classNames.reduce((sum, name) => sum + elapsedDays.filter(date => saved.has(`${String(name).toLowerCase()}|${date}`)).length, 0);
+    const requiredDays = weekdays.length * classNames.length;
+    return { assigned: true, completed: closed && requiredDays > 0 && daysRecorded === requiredDays, daysRecorded, elapsedDays: elapsedDays.length * classNames.length, requiredDays, classesCount: classNames.length, closed };
+  }
   async function calculate(client, member, period, tasks) {
-    const monthlySalary = await rateFor(client, staffRoleCode(member), period), progress = taskScore(tasks, member.email, period);
+    const monthlySalary = await rateFor(client, staffRoleCode(member), period), attendanceTask = await attendanceTaskFor(client, member, period), progress = taskScore(tasks, member.email, period, attendanceTask);
     const modeResult = await client.query("SELECT calculation_mode FROM staff_salary_calculation_modes WHERE staff_user_id=$1 AND effective_from_month<=$2::date ORDER BY effective_from_month DESC LIMIT 1", [member.id, monthDate(period)]);
     const calculationMode = modeResult.rows[0]?.calculation_mode === "calculator" ? "calculator" : "manual";
     const calculatorAmount = monthlySalary === null ? null : money(monthlySalary * progress.score / 100);
     const earnedAmount = monthlySalary === null ? null : calculationMode === "calculator" ? calculatorAmount : money(monthlySalary);
-    return { monthlySalary, score: progress.score, assignedTasks: progress.assigned, completedTasks: progress.completed, calculatorAmount, calculationMode, earnedAmount };
+    return { monthlySalary, score: progress.score, assignedTasks: progress.assigned, completedTasks: progress.completed, attendanceTask: progress.attendanceTask, calculatorAmount, calculationMode, earnedAmount };
   }
   app.get("/api/payroll/office", requireRole(...OFFICE_ROLES), async (req, res, next) => {
     try {
