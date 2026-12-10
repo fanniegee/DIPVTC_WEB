@@ -69,7 +69,15 @@ async function ensurePayrollTables(pool) {
     acknowledged_by UUID REFERENCES app_users(id) ON DELETE SET NULL, acknowledged_at TIMESTAMPTZ,
     acknowledgement_note VARCHAR(500) NOT NULL DEFAULT ''
   )`);
-  await pool.query("CREATE INDEX IF NOT EXISTS staff_salary_payments_staff_period_idx ON staff_salary_payments(staff_user_id,period_month,recorded_at DESC)");
+  await pool.query(`CREATE TABLE IF NOT EXISTS staff_salary_calculation_modes (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(), staff_user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+    calculation_mode VARCHAR(16) NOT NULL CHECK (calculation_mode IN ('manual','calculator')),
+    effective_from_month DATE NOT NULL CHECK (EXTRACT(DAY FROM effective_from_month)=1),
+    changed_by UUID REFERENCES app_users(id) ON DELETE SET NULL, changed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE(staff_user_id,effective_from_month)
+  )`);
+  await pool.query("ALTER TABLE staff_salary_payments ADD COLUMN IF NOT EXISTS calculation_mode VARCHAR(16) NOT NULL DEFAULT 'manual'");
+  await pool.query("CREATE INDEX IF NOT EXISTS staff_salary_modes_staff_month_idx ON staff_salary_calculation_modes(staff_user_id,effective_from_month DESC)");  await pool.query("CREATE INDEX IF NOT EXISTS staff_salary_payments_staff_period_idx ON staff_salary_payments(staff_user_id,period_month,recorded_at DESC)");
   await pool.query("CREATE INDEX IF NOT EXISTS staff_salary_rates_role_period_idx ON staff_salary_role_rates(role_code,effective_from_month DESC)");
 }
 function installPayrollRoutes(app, { pool, requireRole }) {
@@ -81,8 +89,11 @@ function installPayrollRoutes(app, { pool, requireRole }) {
   }
   async function calculate(client, member, period, tasks) {
     const monthlySalary = await rateFor(client, staffRoleCode(member), period), progress = taskScore(tasks, member.email, period);
-    // Task scoring remains visible for future use. Until that feature is activated, the configured salary is payable in full.
-    return { monthlySalary, score: progress.score, assignedTasks: progress.assigned, completedTasks: progress.completed, earnedAmount: monthlySalary === null ? null : money(monthlySalary) };
+    const modeResult = await client.query("SELECT calculation_mode FROM staff_salary_calculation_modes WHERE staff_user_id=$1 AND effective_from_month<=$2::date ORDER BY effective_from_month DESC LIMIT 1", [member.id, monthDate(period)]);
+    const calculationMode = modeResult.rows[0]?.calculation_mode === "calculator" ? "calculator" : "manual";
+    const calculatorAmount = monthlySalary === null ? null : money(monthlySalary * progress.score / 100);
+    const earnedAmount = monthlySalary === null ? null : calculationMode === "calculator" ? calculatorAmount : money(monthlySalary);
+    return { monthlySalary, score: progress.score, assignedTasks: progress.assigned, completedTasks: progress.completed, calculatorAmount, calculationMode, earnedAmount };
   }
   app.get("/api/payroll/office", requireRole(...OFFICE_ROLES), async (req, res, next) => {
     try {
@@ -90,7 +101,7 @@ function installPayrollRoutes(app, { pool, requireRole }) {
       const [staffResult, rateResult, paymentsResult, tasks, roleState] = await Promise.all([
         pool.query("SELECT id,email,display_name,role,role_title,section,active,staff_status FROM app_users WHERE active=TRUE AND role NOT IN ('owner','parent','student') ORDER BY display_name,email"),
         pool.query("SELECT id,role_code,monthly_amount,effective_from_month,created_at FROM staff_salary_role_rates ORDER BY effective_from_month DESC,role_code"),
-        pool.query("SELECT p.id,p.staff_user_id,u.display_name,u.email,u.role_title,p.period_month,p.role_code,p.monthly_salary,p.task_score,p.earned_amount,p.amount,p.payment_method,p.reference_note,p.recorded_at,p.acknowledged_at,p.acknowledgement_note,rec.display_name AS recorded_by_name,ack.display_name AS acknowledged_by_name FROM staff_salary_payments p JOIN app_users u ON u.id=p.staff_user_id LEFT JOIN app_users rec ON rec.id=p.recorded_by LEFT JOIN app_users ack ON ack.id=p.acknowledged_by WHERE p.period_month=$1::date ORDER BY u.display_name,p.recorded_at DESC", [monthDate(period)]),
+        pool.query("SELECT p.id,p.staff_user_id,u.display_name,u.email,u.role_title,p.period_month,p.role_code,p.calculation_mode,p.monthly_salary,p.task_score,p.earned_amount,p.amount,p.payment_method,p.reference_note,p.recorded_at,p.acknowledged_at,p.acknowledgement_note,rec.display_name AS recorded_by_name,ack.display_name AS acknowledged_by_name FROM staff_salary_payments p JOIN app_users u ON u.id=p.staff_user_id LEFT JOIN app_users rec ON rec.id=p.recorded_by LEFT JOIN app_users ack ON ack.id=p.acknowledged_by WHERE p.period_month=$1::date ORDER BY u.display_name,p.recorded_at DESC", [monthDate(period)]),
         tasksFor(pool), profilesFor(pool)
       ]);
       const paid = new Map();
@@ -118,7 +129,24 @@ function installPayrollRoutes(app, { pool, requireRole }) {
       res.setHeader("Cache-Control", "no-store"); res.json({ rate: result.rows[0] });
     } catch (error) { next(error); }
   });
-  app.post("/api/payroll/payments", requireRole(...OFFICE_ROLES), async (req, res, next) => {
+  app.put("/api/payroll/calculation-mode", requireRole("owner", "admin"), async (req, res, next) => {
+    const staffId = String(req.body?.staffUserId || ""), mode = String(req.body?.calculationMode || ""), effectiveMonth = String(req.body?.effectiveFromMonth || localMonth());
+    try { monthDate(effectiveMonth); } catch (error) { return res.status(error.status || 400).json({ error: error.message }); }
+    if (!/^[0-9a-f-]{36}$/i.test(staffId)) return res.status(400).json({ error: "Choose an active staff member." });
+    if (!["manual", "calculator"].includes(mode)) return res.status(400).json({ error: "Choose Manual salary or Task calculator." });
+    if (effectiveMonth < localMonth()) return res.status(400).json({ error: "Calculation mode can take effect this month or a future month." });
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const member = await client.query("SELECT id FROM app_users WHERE id=$1 AND active=TRUE AND role NOT IN ('owner','parent','student') FOR UPDATE", [staffId]);
+      if (!member.rowCount) throw Object.assign(new Error("The selected active staff account could not be found."), { status: 404 });
+      const payments = await client.query("SELECT 1 FROM staff_salary_payments WHERE staff_user_id=$1 AND period_month=$2::date LIMIT 1", [staffId, monthDate(effectiveMonth)]);
+      if (payments.rowCount) throw Object.assign(new Error("This month already has salary payments. Apply the calculation change from a future month to preserve the saved payroll."), { status: 409 });
+      await client.query("INSERT INTO staff_salary_calculation_modes(staff_user_id,calculation_mode,effective_from_month,changed_by) VALUES($1,$2,$3::date,$4) ON CONFLICT(staff_user_id,effective_from_month) DO UPDATE SET calculation_mode=EXCLUDED.calculation_mode,changed_by=EXCLUDED.changed_by,changed_at=NOW()", [staffId, mode, monthDate(effectiveMonth), req.user.id]);
+      await client.query("INSERT INTO app_audit_log(user_id,action,target_key) VALUES($1,'staff-salary-calculation-mode-set',$2)", [req.user.id, `${staffId} · ${effectiveMonth} · ${mode}`.slice(0, 200)]);
+      await client.query("COMMIT"); res.setHeader("Cache-Control", "no-store"); res.json({ ok: true, staffUserId: staffId, calculationMode: mode, effectiveFromMonth: effectiveMonth });
+    } catch (error) { await client.query("ROLLBACK").catch(() => {}); next(error); } finally { client.release(); }
+  });  app.post("/api/payroll/payments", requireRole(...OFFICE_ROLES), async (req, res, next) => {
     const staffId = String(req.body?.staffUserId || ""), amount = Number(req.body?.amount), method = String(req.body?.paymentMethod || "Bank transfer").trim().slice(0, 80) || "Bank transfer", note = String(req.body?.referenceNote || "").trim().slice(0, 500);
     let period;
     try { period = String(req.body?.period || ""); monthDate(period); } catch (error) { return res.status(error.status || 400).json({ error: error.message }); }
@@ -134,7 +162,7 @@ function installPayrollRoutes(app, { pool, requireRole }) {
       const prior = await client.query("SELECT COALESCE(SUM(amount),0)::numeric AS paid FROM staff_salary_payments WHERE staff_user_id=$1 AND period_month=$2::date", [staffId, monthDate(period)]);
       const balance = money(Math.max(0, Number(calculation.earnedAmount) - Number(prior.rows[0]?.paid || 0)));
       if (amount > balance) throw Object.assign(new Error(`This payment exceeds the current payable balance of R${balance.toFixed(2)}.`), { status: 409 });
-      const inserted = await client.query("INSERT INTO staff_salary_payments(staff_user_id,period_month,role_code,monthly_salary,task_score,earned_amount,amount,payment_method,reference_note,recorded_by) VALUES($1,$2::date,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *", [staffId, monthDate(period), staffRoleCode(member), calculation.monthlySalary, calculation.score, calculation.earnedAmount, money(amount), method, note, req.user.id]);
+      const inserted = await client.query("INSERT INTO staff_salary_payments(staff_user_id,period_month,role_code,calculation_mode,monthly_salary,task_score,earned_amount,amount,payment_method,reference_note,recorded_by) VALUES($1,$2::date,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *", [staffId, monthDate(period), staffRoleCode(member), calculation.calculationMode, calculation.monthlySalary, calculation.score, calculation.earnedAmount, money(amount), method, note, req.user.id]);
       await client.query("INSERT INTO app_audit_log(user_id,action,target_key) VALUES($1,'staff-salary-payment-recorded',$2)", [req.user.id, `${staffId} · ${period} · R${money(amount).toFixed(2)}`.slice(0, 200)]);
       await client.query("COMMIT"); res.status(201).json({ payment: inserted.rows[0] });
     } catch (error) { await client.query("ROLLBACK").catch(() => {}); next(error); } finally { client.release(); }
@@ -145,7 +173,7 @@ function installPayrollRoutes(app, { pool, requireRole }) {
       const period = String(req.query.period || localMonth()); monthDate(period);
       const [tasks, memberResult, payments] = await Promise.all([
         tasksFor(pool), pool.query("SELECT id,email,role,role_title FROM app_users WHERE id=$1 AND role NOT IN ('owner','parent','student')", [req.user.id]),
-        pool.query("SELECT p.id,p.period_month,p.monthly_salary,p.task_score,p.earned_amount,p.amount,p.payment_method,p.reference_note,p.recorded_at,p.acknowledged_at,p.acknowledgement_note,rec.display_name AS recorded_by_name FROM staff_salary_payments p LEFT JOIN app_users rec ON rec.id=p.recorded_by WHERE p.staff_user_id=$1 ORDER BY p.period_month DESC,p.recorded_at DESC", [req.user.id])
+        pool.query("SELECT p.id,p.period_month,p.calculation_mode,p.monthly_salary,p.task_score,p.earned_amount,p.amount,p.payment_method,p.reference_note,p.recorded_at,p.acknowledged_at,p.acknowledgement_note,rec.display_name AS recorded_by_name FROM staff_salary_payments p LEFT JOIN app_users rec ON rec.id=p.recorded_by WHERE p.staff_user_id=$1 ORDER BY p.period_month DESC,p.recorded_at DESC", [req.user.id])
       ]);
       if (!memberResult.rowCount) return res.status(404).json({ error: "No staff payroll account is linked to this sign-in." });
       const member = memberResult.rows[0], calculation = await calculate(pool, member, period, tasks), periodPayments = payments.rows.filter(payment => String(payment.period_month).slice(0, 7) === period), amountPaid = money(periodPayments.reduce((sum, payment) => sum + Number(payment.amount), 0));
