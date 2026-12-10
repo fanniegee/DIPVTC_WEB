@@ -1955,6 +1955,9 @@ app.get("/practical.html", async (_req, res, next) => { try { await renderHtml("
 app.get("/southafrica.html", async (_req, res, next) => { try { await renderHtml("southafrica.html", null, res); } catch (error) { next(error); } });
 app.get("/upgrade.html", async (_req, res, next) => { try { await renderHtml("upgrade.html", null, res); } catch (error) { next(error); } });
 app.get("/zimsec.html", async (_req, res, next) => { try { await renderHtml("zimsec.html", null, res); } catch (error) { next(error); } });
+const academicYear = installAcademicYearRoutes(app, { pool, requireRole, schools: ADMISSION_SCHOOLS });
+staffProfile.installStaffProfileRoutes(app,{pool,requireRole,learningObjectUrl,mediaStorageReady});
+payroll.installPayrollRoutes(app,{pool,requireRole});
 app.use(express.static(publicRoot, { dotfiles: "deny", index: false, fallthrough: true }));
 app.use((_req, res) => res.status(404).send("Page not found."));
 
@@ -1981,10 +1984,6 @@ async function seedInitialAccounts() {
     );
   }
 }
-
-const academicYear = installAcademicYearRoutes(app, { pool, requireRole, schools: ADMISSION_SCHOOLS });
-staffProfile.installStaffProfileRoutes(app,{pool,requireRole,learningObjectUrl,mediaStorageReady});
-payroll.installPayrollRoutes(app,{pool,requireRole});
 
 let server;
 async function start() {
