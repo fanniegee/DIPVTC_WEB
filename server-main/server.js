@@ -12,6 +12,7 @@ const mailer = require("./mailer");
 const frontDesk = require("./front-desk");
 const marketing = require("./marketing");
 const socialConnections = require("./social-connections");
+const whatsappConnections = require("./whatsapp-connection");
 const staffProfile = require("./staff-profile");
 const payroll = require("./payroll");
 const installAcademicYearRoutes = require("./academic-years");
@@ -349,6 +350,7 @@ function requireRole(...roles) {
 frontDesk.installFrontDeskRoutes(app, { pool, requireRole, mailer });
 marketing.installMarketingRoutes(app, { pool, requireRole, learningObjectUrl, mediaStorageReady });
 socialConnections.installSocialConnectionRoutes(app, { pool, requireRole, publicUrl });
+whatsappConnections.installWhatsAppConnectionRoutes(app, { pool, requireRole });
 app.use("/exam-mark-entry", requireRole("teacher","principal","admin","owner"));
 function keysForRole(role, roleTitle = "") {
   if (role === "owner") return [...OWNER_KEYS];
@@ -1698,9 +1700,10 @@ function safeTokenEqual(expected, actual) {
   const right = Buffer.from(String(actual || ""));
   return left.length > 0 && left.length === right.length && crypto.timingSafeEqual(left, right);
 }
-function whatsappApiConfig() {
-  const phoneNumberId = String(process.env.WHATSAPP_PHONE_NUMBER_ID || "").trim();
-  const accessToken = String(process.env.WHATSAPP_ACCESS_TOKEN || "").trim();
+async function whatsappApiConfig() {
+  const saved = await whatsappConnections.getWhatsAppRuntimeConfig(pool).catch(() => null);
+  const phoneNumberId = String(saved?.phoneNumberId || process.env.WHATSAPP_PHONE_NUMBER_ID || "").trim();
+  const accessToken = String(saved?.accessToken || process.env.WHATSAPP_ACCESS_TOKEN || "").trim();
   const appSecret = String(process.env.WHATSAPP_APP_SECRET || "").trim();
   const graphVersion = String(process.env.WHATSAPP_GRAPH_API_VERSION || "v27.0").trim();
   if (!/^\d{5,30}$/.test(phoneNumberId) || !accessToken || !appSecret || !/^v\d+\.0$/.test(graphVersion)) return null;
@@ -1737,7 +1740,7 @@ app.get("/webhooks/whatsapp", (req, res) => {
   return res.status(200).type("text/plain").send(String(req.query["hub.challenge"] || ""));
 });
 app.post("/webhooks/whatsapp", whatsappWebhookLimiter, async (req, res) => {
-  const config = whatsappApiConfig();
+  const config = await whatsappApiConfig();
   if (!config) return res.status(503).send("WhatsApp integration is not configured.");
   const signatureMatch = /^sha256=([a-f0-9]{64})$/i.exec(String(req.get("x-hub-signature-256") || ""));
   if (!signatureMatch || !req.rawBody) return res.sendStatus(401);
@@ -1999,6 +2002,7 @@ async function start() {
     await frontDesk.ensureFrontDeskTables(pool);
     await marketing.ensureMarketingTables(pool);
     await socialConnections.ensureSocialConnectionTables(pool);
+    await whatsappConnections.ensureWhatsAppConnectionTable(pool);
     await staffProfile.ensureStaffProfileTables(pool);
     await payroll.ensurePayrollTables(pool);
     await seedInitialAccounts();
