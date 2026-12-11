@@ -55,6 +55,9 @@
           <div class="card"><h2>Visitors and upcoming appointments</h2><div id="fdVisits" class="role-reminder-list"></div></div>
         </div>
         <div class="card"><h2>Outgoing school email</h2><p class="muted">Replies use the working sender configured for the school email service, and recipients can reply to that same address. The sender can be changed to info@dipvtc.com after the mail service is upgraded. This is an outgoing reply dashboard; it does not read the mailbox’s incoming messages.</p><div id="fdEmailLog" class="role-reminder-list"></div></div>
+              </section>
+      <section class="page" id="page-frontdesk-manual">
+        <div class="page-head"><div><div class="eyebrow">Front Desk reference</div><h1>Reception Guide &amp; User Manual</h1><p>Use this guide when handling enquiries, referrals, visitors and follow-ups.</p></div></div>
         <div class="card"><h2>Reception guide and user manual</h2><p class="muted">Keep this guide available while helping families and visitors. Follow school safeguarding, privacy and escalation procedures.</p>
           <details class="fd-manual"><summary>Open the Front Desk user manual</summary><div class="fd-manual-body">
             <h3>1. Your purpose</h3><p>Welcome people, understand what they need, direct them to the correct office, record the contact and make sure a referral is followed up. You coordinate the service; Admissions, Finance, the Principal and academic staff retain their specialist responsibilities.</p>
@@ -128,7 +131,7 @@ const menu=[{id:"overview",label:"Overview"},{id:"tasks",label:"My tasks"}];
 if(hasRole("principal"))menu.push({id:"academic",label:"School results"});
 if(hasRole("teacher")&&!hasRole("principal"))menu.push({id:"academic",label:"Class Results"});
 if(hasRole("teacher")||hasRole("principal"))menu.push({id:"teacher-studio",label:"Teacher Studio",href:"/learning.html#teacher-studio"});if(hasRole("teacher")||hasRole("principal"))menu.push({id:"exam-mark-entry",label:"Exam Mark-Entry",href:"/exam-mark-entry/"});
-if(hasRole("front_desk")){menu.push({id:"frontdesk",label:"Enquiry Desk"});menu.push({id:"school-rules",label:"School Rules & Fees"});}if(hasRole("front_desk")||hasRole("principal")||managementPreview)menu.push({id:"marketing",label:managementPreview||hasRole("principal")?"Marketing Review":"Marketing Studio"});if(hasRole("admissions"))menu.push({id:"admissions",label:"Admissions"});if(hasRole("admissions")||hasRole("finance")||hasRole("principal")||hasRole("teacher")||hasRole("driver")||hasRole("content"))menu.push({id:"office-updates",label:"Office Updates"});
+if(hasRole("front_desk")){menu.push({id:"frontdesk",label:"Enquiry Desk"});menu.push({id:"school-rules",label:"School Rules & Fees"});menu.push({id:"frontdesk-manual",label:"Front Desk User Manual"});}if(hasRole("front_desk")||hasRole("principal")||managementPreview)menu.push({id:"marketing",label:managementPreview||hasRole("principal")?"Marketing Review":"Marketing Studio"});if(hasRole("admissions"))menu.push({id:"admissions",label:"Admissions"});if(hasRole("admissions")||hasRole("finance")||hasRole("principal")||hasRole("teacher")||hasRole("driver")||hasRole("content"))menu.push({id:"office-updates",label:"Office Updates"});
 if(!managementPreview)menu.push({id:"my-profile",label:"My staff profile"});
 if(hasRole("finance")){menu.push({id:"finance",label:"Fees and payments"});menu.push({id:"payroll",label:"Staff payroll"});}
 if(hasRole("content"))menu.push({id:"site-content",label:"All Site Content",href:"/site-content.html"});
