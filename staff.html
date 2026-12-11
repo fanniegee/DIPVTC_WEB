@@ -107,7 +107,7 @@
   </main>
 </div><div class="toast" id="toast"></div>
 <script src="/front-desk.js"></script>
-<script src="/front-desk-marketing.js?v=20261208-2"></script>
+<script src="/front-desk-marketing.js?v=20261211-1"></script>
 <script>
 const user=window.__DIPVTC_USER__||{};const roleCodeByProfile={"principal":"principal","teacher / tutor / lecturer":"teacher","teacher":"teacher","admissions officer":"admissions","finance / fees officer":"finance","finance":"finance","content manager":"content","front desk":"front_desk"};const assignedRoleCodes=new Set((Array.isArray(user.assignedRoles)?user.assignedRoles:[]).map(name=>roleCodeByProfile[String(name).toLowerCase()]).filter(Boolean));const hasRole=code=>user.role===code||assignedRoleCodes.has(code);const managementPreview=["owner","admin"].includes(user.role);if(managementPreview){const note=document.createElement("div");note.className="notice";note.textContent="Owner/Admin view of the shared Staff dashboard. Management actions such as campaign approval are available here.";document.querySelector(".content").prepend(note);const home=document.querySelector(".top-actions a");if(home){home.href="/admin.html";home.textContent="Back to Admin";}}
 const roleNames={principal:"Principal",teacher:"Teacher / Tutor / Lecturer",admissions:"Admissions Officer",finance:"Finance / Fees Officer",content:"Content Manager",front_desk:"Front Desk",staff:user.roleTitle||"Staff"};

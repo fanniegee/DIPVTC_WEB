@@ -101,7 +101,7 @@ async function publishYouTube(pool,campaign,media){
   return {status:"processing",publishId:id};
 }
 async function publishSocialCampaign({pool,campaign,media,platformOptions}){
-  if(campaign.channel==="Facebook")throw Object.assign(new Error("Facebook campaigns are posted manually from the school Page."),{status:409});
+  if(campaign.channel==="Facebook")return publishMeta(pool,campaign,media,"Facebook");
   if(campaign.channel==="Instagram")return publishMeta(pool,campaign,media,"Instagram");
   if(campaign.channel==="TikTok")return publishTikTok(pool,campaign,media,platformOptions||{});
   if(campaign.channel==="YouTube")return publishYouTube(pool,campaign,media);
